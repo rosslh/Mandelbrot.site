@@ -12,6 +12,7 @@ import TileCache, { buildPaletteCdf, CachedTile } from "./TileCache";
 import {
   buildShareUrl,
   coloringOptions,
+  homeView,
   isFixedPaletteMethod,
   MandelbrotConfig,
 } from "./config";
@@ -22,7 +23,12 @@ import {
   TileRect,
   WorkerRequest,
 } from "./protocol";
-import { decimalDigitsForZoom, offsetCoordinate } from "./highPrecision";
+import {
+  decimalDigitsForZoom,
+  offsetCoordinate,
+  roundDecimalString,
+  scaledDifference,
+} from "./highPrecision";
 import { drawTierOverlay } from "./tierOverlay";
 import { forcedRenderLane } from "./renderLane";
 
@@ -140,6 +146,12 @@ class MandelbrotMap extends L.Map {
   private loadingSpinner: HTMLElement | null = null;
   private layerLoading = false;
   private activeRecolorPasses = 0;
+  // Minibrot-center searches in flight (alt+shift+click), which also keep
+  // the spinner up: a deep, high-period search can take a moment.
+  private activeNucleusSearches = 0;
+  // Bumped whenever the view starts changing, so a nucleus search that
+  // finishes after the user has moved on does not yank the view back.
+  private viewChangeCount = 0;
 
   constructor({ htmlId, store }: { htmlId: string; store: ConfigStore }) {
     super(htmlId, {
@@ -207,13 +219,31 @@ class MandelbrotMap extends L.Map {
   private updateLoadingSpinner() {
     this.loadingSpinner?.classList.toggle(
       "visible",
-      this.layerLoading || this.activeRecolorPasses > 0,
+      this.layerLoading ||
+        this.activeRecolorPasses > 0 ||
+        this.activeNucleusSearches > 0,
     );
   }
 
   private setupEventListeners() {
     this.on("drag", () => this.mandelbrotLayer.debounceTileGeneration.flush());
     this.on("click", this.handleMapClick);
+    this.on("movestart zoomstart viewreset", () => {
+      this.viewChangeCount += 1;
+    });
+    // Alt+shift+click centers on a minibrot. Shift alone arms Leaflet's box
+    // zoom on mousedown (and any jitter before mouseup would zoom into a
+    // few-pixel box), so keep that mousedown from reaching the map's drag
+    // and box-zoom handlers; the click itself still fires.
+    this.getContainer().addEventListener(
+      "mousedown",
+      (event) => {
+        if (event.altKey && event.shiftKey) {
+          event.stopPropagation();
+        }
+      },
+      true,
+    );
     this.on("load moveend zoomend viewreset resize", this.publishViewState);
     this.on("move", this.publishViewState);
     // Apply the auto-fitted palette range at zoom boundaries: the new zoom's
@@ -721,10 +751,171 @@ class MandelbrotMap extends L.Map {
   }
 
   private handleMapClick = (e: L.LeafletMouseEvent) => {
-    if (e.originalEvent.altKey) {
+    if (e.originalEvent.altKey && e.originalEvent.shiftKey) {
+      this.centerOnMinibrot(e.latlng);
+    } else if (e.originalEvent.altKey) {
       this.setView(e.latlng, this.getZoom());
     }
   };
+
+  /** Centers the view on the minibrot at (or around) a clicked map location,
+   * keeping the zoom, framed the way the default view (re -0.5) frames the
+   * whole set. The wasm finds the minibrot in arbitrary precision
+   * (mandelbrot/src/nucleus.rs) and the view pans there like any other
+   * centering, then lands exactly (see panToCoordinates). Centers on the
+   * clicked point when no minibrot center lies within the view, and does
+   * nothing when the view has changed by the time the search finishes. */
+  async centerOnMinibrot(latLng: L.LatLng) {
+    const zoom = this.getZoom();
+    const position = this.latLngToTilePosition(latLng, zoom);
+    // The search may return a nucleus up to the farthest viewport corner
+    // from the click, so it never lands somewhere the user could not see.
+    const size = this.getSize();
+    const point = this.latLngToContainerPoint(latLng);
+    const viewRadius =
+      Math.hypot(
+        Math.max(point.x, size.x - point.x),
+        Math.max(point.y, size.y - point.y),
+      ) / this.mandelbrotLayer.getTileSize().x;
+    const viewChangeCount = this.viewChangeCount;
+
+    this.activeNucleusSearches += 1;
+    this.updateLoadingSpinner();
+    let nucleus;
+    try {
+      nucleus = await this.regionRenderer.minibrotNucleusAtPoint(
+        position,
+        zoom,
+        viewRadius,
+      );
+    } catch (error) {
+      // The pool was terminated by a full re-render, or the search failed:
+      // fall back to the clicked point below.
+      console.warn("Minibrot center search failed:", error);
+      nucleus = null;
+    } finally {
+      this.activeNucleusSearches -= 1;
+      this.updateLoadingSpinner();
+    }
+
+    if (viewChangeCount !== this.viewChangeCount) {
+      return;
+    }
+    if (!nucleus) {
+      this.setView(latLng, zoom);
+      return;
+    }
+
+    // The wasm refines the nucleus to 64 bits below the pixel size; keep
+    // that many (decimalDigitsForZoom already adds 32 bits of headroom).
+    const digits = decimalDigitsForZoom(this.effectiveZoom + 32);
+    this.panToCoordinates(
+      roundDecimalString(nucleus.re, digits),
+      roundDecimalString(nucleus.im, digits),
+    );
+  }
+
+  /** The map location of arbitrary-precision coordinates at a Leaflet zoom:
+   * the inverse of coordinatesAtLatLng. The offset from the world origin is
+   * taken in decimal, so this is accurate to f64 in map units (far below a
+   * pixel) for any location near the view, at any depth. */
+  latLngAtCoordinates(re: string, im: string, zoom: number): L.LatLng {
+    const x = this.tileCoordinateForOffset(
+      scaledDifference(re, this.origin.re, this.zoomOffset),
+      zoom,
+    );
+    const y = this.tileCoordinateForOffset(
+      -scaledDifference(im, this.origin.im, this.zoomOffset),
+      zoom,
+    );
+    return this.unproject(
+      L.point(x, y).scaleBy(this.mandelbrotLayer.getTileSize()),
+      zoom,
+    );
+  }
+
+  /** Pans to exact coordinates at the current zoom, animated like any other
+   * pan. Leaflet pans in whole pixels, so once the pan arrives the world
+   * origin is re-anchored on the exact coordinates (a sub-pixel move, held
+   * seamless by holdCurrentFrame), which keeps the view centered on them as
+   * the user zooms straight in. A pan that is interrupted (a drag, a zoom)
+   * is left where it stopped. */
+  panToCoordinates(re: string, im: string) {
+    const zoom = this.getZoom();
+    const effectiveZoom = this.effectiveZoom;
+    const target = this.latLngAtCoordinates(re, im, zoom);
+
+    // Detached before it runs, not after as Leaflet's once() does: when the
+    // view is already on target, setView ends the move synchronously, and
+    // the re-anchor below fires moveend again inside this handler.
+    const land = () => {
+      this.off("moveend", land);
+      const offset = this.latLngToContainerPoint(target).subtract(
+        this.getSize().divideBy(2),
+      );
+      if (
+        this.getZoom() === zoom &&
+        Math.abs(offset.x) <= 1 &&
+        Math.abs(offset.y) <= 1
+      ) {
+        this.holdCurrentFrame(() =>
+          this.goToCoordinates(re, im, effectiveZoom),
+        );
+      }
+    };
+    this.on("moveend", land);
+    this.setView(target, zoom);
+  }
+
+  /** Runs a view change that moves the picture by less than a pixel but
+   * re-renders every tile (an origin re-anchor), covering the map with a
+   * snapshot of the tiles on screen until the new ones finish, so it does
+   * not flash blank tiles. The snapshot is dropped as soon as the layer
+   * loads or the view starts changing again. */
+  private holdCurrentFrame(change: () => void) {
+    const container = this.getContainer();
+    const bounds = container.getBoundingClientRect();
+    const ratio = window.devicePixelRatio || 1;
+    const snapshot = document.createElement("canvas");
+    snapshot.className = "frame-hold";
+    snapshot.width = Math.round(bounds.width * ratio);
+    snapshot.height = Math.round(bounds.height * ratio);
+    const context = snapshot.getContext("2d");
+    if (!context) {
+      change();
+      return;
+    }
+    // Tile containers are in zoom order, so any lingering lower-zoom tiles
+    // are drawn first and the current zoom's tiles end up on top.
+    for (const tile of this.mandelbrotLayer
+      .getContainer()
+      ?.querySelectorAll<HTMLCanvasElement>("canvas.leaflet-tile-loaded") ??
+      []) {
+      const rect = tile.getBoundingClientRect();
+      context.drawImage(
+        tile,
+        (rect.left - bounds.left) * ratio,
+        (rect.top - bounds.top) * ratio,
+        rect.width * ratio,
+        rect.height * ratio,
+      );
+    }
+    container.appendChild(snapshot);
+
+    change();
+
+    const release = () => {
+      snapshot.remove();
+      this.off("movestart zoomstart viewreset resize", release);
+      this.mandelbrotLayer.off("load", release);
+    };
+    if (!this.mandelbrotLayer.isLoading()) {
+      release();
+      return;
+    }
+    this.on("movestart zoomstart viewreset resize", release);
+    this.mandelbrotLayer.on("load", release);
+  }
 
   /** Moves the world origin to the current view center so Leaflet's own zoom
    * and pixel coordinates stay well within f64 precision. */
@@ -848,11 +1039,8 @@ class MandelbrotMap extends L.Map {
     this.recolorGeneration += 1;
     await this.createPool();
     if (resetView) {
-      this.goToCoordinates(
-        this.initialConfig.re,
-        this.initialConfig.im,
-        this.initialConfig.zoom,
-      );
+      const home = homeView(this.initialConfig, this.config.power);
+      this.goToCoordinates(home.re, home.im, home.zoom);
     } else {
       this.goToCoordinates(this.config.re, this.config.im, this.config.zoom);
     }

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "client-dev",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "cd client && node build-relaxed-wasm.js && npx webpack-dev-server --mode development --port 9090"],
+      "port": 9090
+    }
+  ]
+}

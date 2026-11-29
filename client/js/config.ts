@@ -116,6 +116,22 @@ export const defaultConfig: MandelbrotConfig = {
   zoom: 3,
 };
 
+/** The view that "home" means for a power: the initial config's view,
+ * except that multibrots (power 3+) center on re 0. The Mandelbrot set
+ * leans left of its main cardioid's center at 0, so -0.5 frames it, but a
+ * multibrot is rotationally symmetric about 0. Minibrot centering
+ * (MandelbrotMap.centerOnPoint) follows the same convention. */
+export function homeView(
+  initial: Pick<MandelbrotConfig, "re" | "im" | "zoom">,
+  power: number,
+): Pick<MandelbrotConfig, "re" | "im" | "zoom"> {
+  return {
+    re: power === 2 ? initial.re : "0",
+    im: initial.im,
+    zoom: initial.zoom,
+  };
+}
+
 export const COLORING_METHODS = [
   "standard",
   "distanceEstimate",

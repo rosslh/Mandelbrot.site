@@ -325,6 +325,11 @@ const supportsRelaxedSimd = WebAssembly.validate(
     // Returns 0 when the point is not in the set (or no cycle is resolved).
     const period = (params) => wasm.period_at_point(params);
 
+    // Exact center (nucleus) of the minibrot around a clicked point, found
+    // by Newton's method in arbitrary precision. Returns { re, im, period }
+    // or null when no minibrot center lies within the view.
+    const minibrotNucleus = (params) => wasm.find_minibrot_nucleus(params);
+
     const optimiseImage = async (payload) => {
       await ensureOxipngInitialized();
       const result = optimiseST(
@@ -348,6 +353,8 @@ const supportsRelaxedSimd = WebAssembly.validate(
           return distanceEstimate(request.payload);
         case "period":
           return period(request.payload);
+        case "minibrotNucleus":
+          return minibrotNucleus(request.payload);
         case "recolor":
           return recolorTile(request.payload);
         case "optimise":

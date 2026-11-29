@@ -8,6 +8,8 @@ import {
   DistanceEstimateResponse,
   JuliaRequest,
   MandelbrotResponse,
+  NucleusRequest,
+  NucleusResponse,
   PeriodRequest,
   PeriodResponse,
   RecolorRequest,
@@ -194,6 +196,37 @@ class RegionRenderer {
     )) as PeriodResponse;
 
     return period > 0 ? period : null;
+  }
+
+  /** The exact center (nucleus) of the minibrot around a point, found in
+   * arbitrary precision by the wasm (see mandelbrot/src/nucleus.rs): the
+   * period of the atom domain the point lies in, then Newton's method on the
+   * critical orbit, climbing from a clicked bulb to its minibrot's cardioid.
+   * `viewRadius` (tile units at `zoom`) bounds how far from the point the
+   * nucleus may be. Returns null when no minibrot center lies within it. */
+  async minibrotNucleusAtPoint(
+    position: TilePosition,
+    zoom: number,
+    viewRadius: number,
+  ): Promise<NucleusResponse> {
+    const request: NucleusRequest = {
+      type: "minibrotNucleus",
+      payload: {
+        originRe: this.map.origin.re,
+        originIm: this.map.origin.im,
+        tileX: position.x,
+        tileY: position.y,
+        tileZoom: zoom,
+        zoomOffset: this.map.zoomOffset,
+        maxIterations: this.map.config.maxIterations,
+        power: this.map.config.power,
+        viewRadius,
+      },
+    };
+
+    return (await this.map.pool.queue((workerTask) =>
+      workerTask(request),
+    )) as NucleusResponse;
   }
 
   /** Renders a Julia set thumbnail for the parameter `c = (cRe, cIm)` under

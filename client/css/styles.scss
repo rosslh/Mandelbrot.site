@@ -66,6 +66,19 @@ html.fractal-root {
   }
 }
 
+// A snapshot of the tiles held over the map while a sub-pixel re-anchor
+// re-renders them (MandelbrotMap.holdCurrentFrame): above Leaflet's map
+// pane (z-index 400), below its controls (800+).
+.frame-hold {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 450;
+  pointer-events: none;
+}
+
 .leaflet-control-zoom {
   margin-top: calc(env(safe-area-inset-top) + var(--space-12)) !important;
   margin-left: calc(env(safe-area-inset-left) + var(--space-12)) !important;
@@ -257,6 +270,20 @@ html.fractal-root {
 
       code {
         white-space: nowrap;
+      }
+
+      // Too long for one line beside its label: wrap inside the chip, with
+      // room between its lines (code's line-height of 1 suits one line
+      // only). Only the Windows variant needs the display here; the Mac one
+      // gets inline-block from its inline style, and must stay hidden
+      // elsewhere.
+      code.wrapping-shortcut {
+        white-space: normal;
+        line-height: 1.5;
+      }
+
+      code.windows-shortcut.wrapping-shortcut {
+        display: inline-block;
       }
 
       .mac-shortcut {

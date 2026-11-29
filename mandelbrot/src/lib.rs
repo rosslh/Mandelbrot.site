@@ -1,6 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
 mod float_exp;
+mod nucleus;
 mod perturbation;
 mod utils;
 
@@ -4066,6 +4067,87 @@ pub fn period_at_point(options: JsValue) -> Result<u32, JsValue> {
 
     let escape_radius_squared = ESCAPE_RADIUS * ESCAPE_RADIUS;
     Ok(period_at_c(options.c(), options.max_iterations, escape_radius_squared).unwrap_or(0))
+}
+
+/// A nucleus search around a clicked point: the point itself, placed exactly
+/// like `PointQueryOptions`, plus the viewport's reach so the search never
+/// lands off screen. Field names mirror the client's camelCase payload.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NucleusQueryOptions {
+    origin_re: String,
+    origin_im: String,
+    tile_x: f64,
+    tile_y: f64,
+    tile_zoom: i32,
+    zoom_offset: u32,
+    max_iterations: u32,
+    power: u32,
+    /// Distance from the point to the farthest viewport corner, in tile
+    /// units at `tile_zoom`.
+    view_radius: f64,
+}
+
+#[derive(serde::Serialize)]
+struct NucleusResponse {
+    re: String,
+    im: String,
+    period: u32,
+}
+
+/// Locates the minibrot around a clicked point, in arbitrary precision (see
+/// `nucleus::find_nucleus`), and returns where to center the view on it,
+/// framed like the default view frames the whole set (see
+/// `nucleus::view_center`): `{ re, im, period }` with the coordinates as
+/// decimal strings, or `null` when no minibrot center within the view could
+/// be found.
+#[wasm_bindgen]
+pub fn find_minibrot_nucleus(options: JsValue) -> Result<JsValue, JsValue> {
+    let options: NucleusQueryOptions =
+        serde_wasm_bindgen::from_value(options).map_err(JsValue::from)?;
+
+    // Complex-plane units per tile unit, before the deep-zoom scale; the
+    // offset mapping is affine, so a unit difference gives its slope.
+    let tile_scale_log2 = (perturbation::tile_coordinate_offset(1.0, options.tile_zoom)
+        - perturbation::tile_coordinate_offset(0.0, options.tile_zoom))
+    .log2()
+        - f64::from(options.zoom_offset);
+    // One tile is 200 screen pixels (the client's MandelbrotLayer tileSize).
+    let pixel_spacing_log2 = tile_scale_log2 - 200f64.log2();
+    let max_distance_log2 = tile_scale_log2 + options.view_radius.max(f64::MIN_POSITIVE).log2();
+
+    let (c_re, c_im) = nucleus::point_at_tile_coordinate(
+        &options.origin_re,
+        &options.origin_im,
+        options.tile_x,
+        options.tile_y,
+        options.tile_zoom,
+        options.zoom_offset,
+        nucleus::precision_bits_for_pixel(pixel_spacing_log2),
+    )
+    .map_err(|error| JsValue::from_str(&error))?;
+
+    let found = nucleus::find_nucleus(&nucleus::NucleusSearch {
+        c_re,
+        c_im,
+        max_iterations: options.max_iterations,
+        exponent: options.power,
+        max_distance_log2,
+        pixel_spacing_log2,
+    });
+
+    match found {
+        None => Ok(JsValue::NULL),
+        Some(found) => {
+            let (re, im) = nucleus::view_center(&found, options.power);
+            serde_wasm_bindgen::to_value(&NucleusResponse {
+                re: nucleus::to_decimal_string(&re),
+                im: nucleus::to_decimal_string(&im),
+                period: found.period,
+            })
+            .map_err(JsValue::from)
+        }
+    }
 }
 
 /// Recolors a tile from its cached per-pixel smoothed escape values (as

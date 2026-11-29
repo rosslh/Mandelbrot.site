@@ -14,6 +14,7 @@ import type MandelbrotMap from "../MandelbrotMap";
 import {
   CheckboxSpec,
   CoordinateSpec,
+  homeView,
   MagnificationSpec,
   MandelbrotConfig,
   NumberSpec,
@@ -252,7 +253,7 @@ const debouncedIterationRefresh = debounce((map: MandelbrotMap) => {
  * built on it track view changes. */
 export function isAtInitialView(map: MandelbrotMap): boolean {
   const { signals } = map.store;
-  const initial = map.initialConfig;
+  const initial = homeView(map.initialConfig, signals.power.value);
   const re = signals.re.value;
   const im = signals.im.value;
   const zoom = signals.zoom.value;
@@ -285,7 +286,9 @@ export const RESET_SPECS: ResetSpec[] = [
         (key) => key !== "showTierOverlay",
       );
       if (needsRerender) {
-        map.refresh();
+        // Resetting the power renders a different fractal, so it returns to
+        // that fractal's home view, as changing the power does.
+        map.refresh(changedKeys.includes("power"));
       } else {
         map.applyTierOverlayToggle();
       }

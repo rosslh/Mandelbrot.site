@@ -137,6 +137,17 @@ export type PeriodRequest = {
   type: "period";
   payload: PointQueryPayload;
 };
+// Requests the exact center (nucleus) of the minibrot around a clicked point.
+// Mirrors the serde `NucleusQueryOptions` struct in mandelbrot/src/lib.rs.
+export type NucleusQueryPayload = PointQueryPayload & {
+  // Distance from the point to the farthest viewport corner, in tile units
+  // at `tileZoom`: the search never returns a nucleus beyond it.
+  viewRadius: number;
+};
+export type NucleusRequest = {
+  type: "minibrotNucleus";
+  payload: NucleusQueryPayload;
+};
 export type RecolorPayload = {
   // Per-pixel smoothed escape values captured when the tile was rendered.
   values: Float32Array;
@@ -177,6 +188,7 @@ export type WorkerRequest =
   | JuliaRequest
   | DistanceEstimateRequest
   | PeriodRequest
+  | NucleusRequest
   | OptimiseRequest
   | RecolorRequest
   | WarmupGeneralRequest
@@ -210,11 +222,20 @@ export type DistanceEstimateResponse = number;
 // Period of the attracting cycle, or 0 when the point is not in the set (or no
 // cycle was resolved).
 export type PeriodResponse = number;
+// The nucleus as arbitrary-precision decimal strings (plain or scientific
+// notation) plus its period, or null when no minibrot center within the view
+// was found.
+export type NucleusResponse = {
+  re: string;
+  im: string;
+  period: number;
+} | null;
 export type WorkerResponse =
   | MandelbrotResponse
   | RenderLane
   | DistanceEstimateResponse
   | PeriodResponse
+  | NucleusResponse
   | OptimiseResponse
   | RecolorResponse;
 

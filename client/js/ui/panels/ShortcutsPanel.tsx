@@ -33,6 +33,23 @@ export function ShortcutsPanel(): JSX.Element {
         <div>Center point</div>
       </div>
       <div class="shortcut-wrapper">
+        {/* Too long for one line beside its label, so these two wrap
+            inside their chip. */}
+        <code
+          class="windows-shortcut wrapping-shortcut"
+          style={isMac ? { display: "none" } : undefined}
+        >
+          alt + shift + click
+        </code>
+        <code
+          class="mac-shortcut wrapping-shortcut"
+          style={isMac ? { display: "inline-block" } : undefined}
+        >
+          option + shift + click
+        </code>
+        <div>Center minibrot</div>
+      </div>
+      <div class="shortcut-wrapper">
         <code>ctrl + hover</code>
         <div>Inspect point</div>
       </div>

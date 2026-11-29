@@ -64,3 +64,35 @@ export function offsetCoordinate(
 
   return result.isZero() ? "0" : result.toString();
 }
+
+/** Rounds a decimal string (plain or scientific notation, such as the wasm's
+ * nucleus coordinates) to `digits` fractional digits, in plain notation. */
+export function roundDecimalString(value: string, digits: number): string {
+  const HighPrecisionDecimal = Decimal.clone({
+    precision: digits + 12,
+    toExpNeg: -9e15,
+    toExpPos: 9e15,
+  });
+  const result = new HighPrecisionDecimal(value).toDecimalPlaces(digits);
+  return result.isZero() ? "0" : result.toString();
+}
+
+/** `(value - origin) * 2^zoomOffset` as an ordinary float: the offset of a
+ * decimal coordinate from the world origin in the map's (pre-deep-zoom
+ * scaling) units. Exact in decimal before the final conversion, so it stays
+ * accurate at any depth as long as the result itself is moderate. */
+export function scaledDifference(
+  value: string,
+  origin: string,
+  zoomOffset: number,
+): number {
+  const HighPrecisionDecimal = Decimal.clone({
+    precision: Math.max(value.length, origin.length) + 24,
+    toExpNeg: -9e15,
+    toExpPos: 9e15,
+  });
+  return new HighPrecisionDecimal(value)
+    .minus(origin)
+    .times(HighPrecisionDecimal.pow(2, zoomOffset))
+    .toNumber();
+}

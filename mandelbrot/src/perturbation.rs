@@ -30,7 +30,7 @@ use crate::{PERIODICITY_CHECK_STRIDE, PERIODICITY_FIRST_SAVE};
 #[path = "perturbation_test.rs"]
 mod perturbation_test;
 
-type BigFloat = FBig<Zero, 2>;
+pub(crate) type BigFloat = FBig<Zero, 2>;
 
 /// Minimum pixel spacing the direct f64 renderer is allowed to handle;
 /// anything finer switches to perturbation. Coordinates reach magnitude 4 at
