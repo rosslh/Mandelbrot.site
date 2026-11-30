@@ -4556,3 +4556,85 @@ run). Shipped to `main` switched off: pre-approved lane code, nothing held.
 orbit cost with the first GPU-on e2e run of a z ≥ 46 candidate (near-origin
 and far tiles alike now), then the reference-choice question (origin vs tile
 centre, 71/80 vs 65/80).
+
+## 2026-11-30 — MEASURED (no ship): G3 per-tile orbit cost is small; a longest-orbit reference among five in-tile candidates is not worth its cost
+
+Routine run. Machine: Apple M1 Pro (8 cores), on AC power, Chrome for Testing
+136.0.7103.94, WebGPU adapter `apple / metal-3` (gpu-probe exit 0), rustc
+**1.100.1** (`rustup update stable`: 1.100.0 → 1.100.1; `build.mjs baseline`
+builds, 479.0 KiB, which includes Ross's minibrot-nucleus code from b3b0f9a).
+Harness `PRODUCTION_DEFAULTS` match production. One Apple GPU; other vendors
+are unmeasured. **The machine was busy for the whole run** (load 5–19: Time
+Machine backup, the VM, fseventsd, plus this run's own gpu-check truth
+work), so no timing verdict was taken and nothing here is a verdict.
+`main-dist` (client dist at b3b0f9a) is built and waiting for the first
+GPU-on e2e run.
+
+**Turn-on item 1: the per-tile BigInt orbit cost, measured.** New
+`src/gpu-orbit.mjs` lays out the 1600×900 grid as run-grid/run-e2e do,
+builds each tile's reference with gpuPerturb.js's own helpers (loaded from
+the unmodified source file), and times every orbit in node (min of 2–3,
+machine loaded, so an upper bound). referenceBlock 1 (shipped):
+
+| case | references | full-length | median len | sum ms | sum / 7 workers | longest |
+|---|---|---|---|---|---|---|
+| grid-z36-i51200 | 45 | 5 | 685 | 92–180 | 13–26 ms | 24–39 ms |
+| grid-z45-i6400 | 45 | 0 | 1015 | 12–32 | 2–5 ms | 1–7 ms |
+| grid-z48-i20000 | 45 | 0 | 1322 | 19–22 | 3 ms | 1–2 ms |
+| grid-z47-i50000 | 45 | 8 | 49397 | 747–1306 | 107–187 ms | 30–61 ms |
+| grid-z48-i48000 | 45 | 4 | 14803 | 211–474 | 30–68 ms | 13–45 ms |
+| grid-z48-i800 | 45 | 0 | 278 | 3 | 0 ms | 0.2 ms |
+
+(ranges: the quieter and the busier of two runs.) BigInt costs ~2.5–3.3 ms
+per 10k iterations at the lower load, below the 25–55 ms per 50k that
+2026-11-25 quoted. With the origin as every tile's reference (B = 0) a view
+pays one orbit (≤ 17 ms). So the per-tile cost is at most ~0.1–0.2 s per
+load on the worst real view (grid-z47), against a GPU render of ~2.3 s and a
+wasm render of ~45–65 s, and a few ms on the light views. **Orbit sharing
+or moving orbits off the critical path is not needed for turn-on.** The
+first GPU-on e2e run should still confirm it (the worker's BigInt is the
+same V8, but it is untimed in a real load).
+
+**Turn-on item 2: choosing a longer-orbit reference inside the tile.**
+Tried on `perf/g3-reference-choice` (deleted; the patch is ~80 lines):
+`referenceCandidates` N tried the block centre, then the four points
+half-way to its corners (`fixedOffset` generalised to 1/8-tile coordinates,
+exact), keeping the longest orbit and stopping at the first full-length one.
+The origin's own tile still keeps the origin, so the test is at `gpu-check
+--far 3` (tiles referenced away from the origin), `--reference auto`, z33–z60
+holdouts of 40:
+
+| seed | origin rule at K = 0 | shipped (1 candidate), K = 3 | 5 candidates, K = 3 |
+|---|---|---|---|
+| 2026-11-25 | 36/40, 63.7% exact | 31/40, 63.8% | 34/40, 62.9% |
+| 2026-11-19 | 35/40, 62.8% | 34/40, 62.8% | 35/40, 62.2% |
+| 2026-11-30 (fresh) | 33/40, 62.4% | 28/40, 62.5% | 29/40, 62.0% |
+| total | 104/120 | 93/120 | 98/120 |
+
+The 1-candidate run reproduces the 2026-11-25 hybrid result exactly
+(31/40, same failing views), so the refactor was output-neutral. Five
+candidates pass five more views, but the gain is one view on the untuned
+seed, the exact-pixel share falls on every seed, and some views flip the
+other way (hold-z48-5484ae43 and hold-z46-abf3dc18 newly fail). It costs
+~3.5× the orbit time (grid-z47 sum 4.6 s, ~0.65 s per worker on the loaded
+machine, since most candidates there run the full 50k). **Verdict: not
+worth it; the shipped rule stays.** The origin's lead (104 vs 93/120) is
+not explained by orbit length alone.
+
+**What the holdouts show about turn-on (item 3).** The failures are mostly
+z46–z48 views on the truth tier's sign axis, on every seed and under every
+reference rule: imbalances of a few percent of the differing pixels with no
+flips (for example hold-z48-04963511 +2828/−3150, |Δ| 322 against a
+budget of 309), plus one flip-blob view (hold-z48-75eb89aa, blob 42 > 24,
+which fails under the origin too). So **no z ≥ 46 class is clean yet**: a
+turn-on there would ship views that fail the gate. The residual
+small-coherent-bias class at z46–z48 is now the turn-on blocker, ahead of
+orbit cost and reference choice. perturb-emulate reproduced two such views
+before (2026-11-20); decompose this class there first.
+
+**Next run.** If the machine is quiet: the first GPU-on e2e measurement,
+`run-e2e --variants main-dist:wasm,main-dist:gpu --filter grid-z4` (not a
+verdict; it times the lane with the per-tile orbits in it and counts GPU
+tiles). Either way: decompose the z46–z48 sign-axis residuals
+(hold-z48-04963511, hold-z48-b69f499d, hold-z48-5484ae43 from seed
+2026-11-25; hold-z48-f59d4319 from 2026-11-19) with perturb-emulate.

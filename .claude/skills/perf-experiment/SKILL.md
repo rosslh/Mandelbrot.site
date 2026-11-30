@@ -769,17 +769,23 @@ policy above. Replace these estimates with measurements as items run.
   safe for the split step (`src/gpu-dispatch.mjs`: z47 i100000 at the cap's
   edge, 147 ms alone, < 1 s with 7 devices).
   **Before any view turns it on:**
-  1. the per-tile BigInt orbit (~25–55 ms per 50k-iteration orbit on the
-     worker, now paid per tile instead of per view) is untimed in the e2e
-     lane: measure it in the turn-on candidate's GPU-on e2e run, and share
-     orbits across neighbouring tiles (bigger blocks cost accuracy: B = 4 is
-     56.9% exact vs 62.8%) or move them off the critical path if it shows;
-  2. which point to reference: the view origin passes the holdout more
-     often than a tile centre at equal exact-pixel share (71/80 vs 65/80
-     over two seeds at K = 0), plausibly because a chosen point has a long
-     orbit. A cheap in-tile choice of a long-orbit reference may lift the
-     K ≥ 1 tiles to the origin's pass rate;
-  3. the residuals inside the window: five 2026-11-19 holdout failures
+  1. ~~the per-tile BigInt orbit cost~~ **measured 2026-11-30 (LOG;
+     `src/gpu-orbit.mjs`):** ~2.5–3.3 ms per 10k iterations, so at most
+     ~0.1–0.2 s per load spread over 7 workers on grid-z47 (GPU render
+     ~2.3 s, wasm ~45 s) and a few ms on light views. No sharing needed;
+     confirm it in the first GPU-on e2e run (`main-dist:wasm,main-dist:gpu
+     --filter grid-z4`);
+  2. ~~which point to reference~~ **settled 2026-11-30 (LOG):** the
+     longest orbit among five in-tile candidates passes 98/120 at K = 3 vs
+     93/120 for the tile centre (origin rule at K = 0: 104/120), only +1 on
+     the untuned seed, with a lower exact share on every seed and ~3.5× the
+     orbit time. The shipped rule (origin in its tile, else tile centre)
+     stays; re-open only with a different idea of why the origin wins;
+  3. **now the blocker:** the residuals inside the window. On three seeds
+     (2026-11-19/25/30) most failures are z46–z48 views on the truth
+     tier's sign axis (small coherent bias, no flips), under every
+     reference rule, so no z ≥ 46 class is clean yet. Decompose them in
+     perturb-emulate first (list in LOG 2026-11-30). Older ones: five 2026-11-19 holdout failures
      (hold-z41-13c8c542 and hold-z48-9493243b reproduce in perturb-emulate)
      plus 2026-11-18's;
   4. supersampled/high-DPI shapes move the zoom window and were never
@@ -943,8 +949,8 @@ now run fused bare recurrences in the fast lane; no rounding-lane
 candidates remain in the direct tier.
 
 Since then the client was rebuilt on Preact with signal-based state
-(2806422), and production builds with the latest stable rustc (1.100.0
-since 2026-11-09; local matches as of 2026-11-13). The 2026-11-09..12
+(2806422), and production builds with the latest stable rustc (1.100.1
+since 2026-11-25; local matches as of 2026-11-30). The 2026-11-09..12
 startup experiments took their e2e verdicts on that client; the next
 direct-tier targets come from discovery (startup, dispatch, main-thread
 work while tiles stream), not from this list.
