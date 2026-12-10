@@ -190,6 +190,9 @@ const BLOCK_SIZE = 16;
 const MIN_TILE_ESCAPERS = 100; // below this, distribution axes are skipped
 const MIN_BLOCK_ESCAPERS = 64;
 const SUSPICIOUS_DELTA = 1.0; // |delta| above this needs a chaotic excuse
+// Report only: the scale below which a smoothed-value delta is a last-ulp
+// rounding of the f32 value, far below any visible colour step.
+const VISIBLE_DELTA = 1e-3;
 const CALM_RANGE = 1.0; // 3x3 anchor range below this = smooth gradient
 const CALM_MIN_FINITE = 6; // fewer finite neighbors = interior-embedded, exempt
 // Central quantiles only: the escaper distribution's tail is sparse and
@@ -271,6 +274,12 @@ export function diffValuesStatistical(bufA, bufB, width, budgets) {
   let interiorB = 0;
   let signPos = 0;
   let signNeg = 0;
+  // Report only (no gate reads them): the sign counts over deltas larger
+  // than VISIBLE_DELTA. At truth-tier depths the f32 GPU lane's sign
+  // imbalance sits in last-ulp deltas whose sign is spatially correlated
+  // rounding noise (bench/LOG.md 2026-12-10).
+  let signPosVisible = 0;
+  let signNegVisible = 0;
   let calmViolations = 0;
   const flipMask = new Uint8Array(total);
   for (let i = 0; i < total; i++) {
@@ -295,6 +304,10 @@ export function diffValuesStatistical(bufA, bufB, width, budgets) {
       if (delta > maxAbsDelta) maxAbsDelta = delta;
       if (vb > va) signPos++;
       else signNeg++;
+      if (delta > VISIBLE_DELTA) {
+        if (vb > va) signPosVisible++;
+        else signNegVisible++;
+      }
       if (
         delta > SUSPICIOUS_DELTA &&
         anchorIsCalm(i % width, Math.floor(i / width))
@@ -473,6 +486,15 @@ export function diffValuesStatistical(bufA, bufB, width, budgets) {
     flipImbalance,
     signPos,
     signNeg,
+    signPosVisible,
+    signNegVisible,
+    signVisibleImbalanceOk:
+      Math.abs(signPosVisible - signNegVisible) <=
+      Math.max(
+        budgets.signImbalanceFloor,
+        budgets.signImbalanceSigma *
+          Math.sqrt(signPosVisible + signNegVisible),
+      ),
     maxFlipBlob,
     calmViolations,
     maxQuantileDrift,
@@ -488,7 +510,8 @@ export function formatStatisticalResult(caseId, stats, reference = "anchor") {
   const summary =
     `${stats.diffCount} px differ (${(stats.diffFraction * 100).toFixed(2)}%), ` +
     `flips ${stats.flipsToInterior}/${stats.flipsToEscaper}, ` +
-    `flip blob ${stats.maxFlipBlob}, signs +${stats.signPos}/-${stats.signNeg}, ` +
+    `flip blob ${stats.maxFlipBlob}, signs +${stats.signPos}/-${stats.signNeg} ` +
+    `(|Δ|>${VISIBLE_DELTA}: +${stats.signPosVisible}/-${stats.signNegVisible}), ` +
     `calm ${stats.calmViolations}, qDrift ${(stats.maxQuantileDrift * 100).toFixed(2)}%, ` +
     `KS ${stats.tileKs.toFixed(4)}/blk ${stats.maxBlockKs.toFixed(3)}, ` +
     `intΔ ${(stats.interiorDelta * 100).toFixed(3)}%`;
