@@ -4638,3 +4638,108 @@ verdict; it times the lane with the per-tile orbits in it and counts GPU
 tiles). Either way: decompose the z46–z48 sign-axis residuals
 (hold-z48-04963511, hold-z48-b69f499d, hold-z48-5484ae43 from seed
 2026-11-25; hold-z48-f59d4319 from 2026-11-19) with perturb-emulate.
+
+## 2026-12-10 — MEASURED, **Held for Ross**: the z46–z48 GPU sign-axis residuals are sub-visible per-tile rounding offsets, not a kernel bias; a magnitude floor on the truth tier's sign axis would clear them
+
+Routine run. Machine: Apple M1 Pro (8 cores), on AC power, Chrome for Testing
+136.0.7103.94, WebGPU adapter `apple / metal-3` (gpu-probe exit 0), rustc
+1.100.1 (`rustup update stable`: unchanged). Harness `PRODUCTION_DEFAULTS`
+match production. One Apple GPU; other vendors are unmeasured. **The machine
+was busy for the whole run** (load 4.5–5.8 with no bench work: Time Machine
+backup, the VM, SystemUIServer), so no timing was taken; the first GPU-on
+e2e measurement still waits for a quiet machine. Tooling on branch
+`perf/g3-sign-residuals` (pushed): perturb-emulate flags and a report-only
+statistic in tolerance.mjs, described below.
+
+**Question.** The 2026-11-30 entry named the z46–z48 truth-tier sign-axis
+failures as the G3 turn-on blocker: small one-directional delta-sign
+imbalances with no flips, under every reference rule.
+
+**1. They live in last-ulp deltas.** On the failing views (three seeds),
+the GPU's median |Δ| against truth is 0, p90 |Δ| is 1.9e-6..2e-4 iterations,
+and counts move on 0–1 pixels: 1–2 f32 ulps of the smoothed value (ulp at
+value 128–256 is 1.5e-5). For example hold-z48-791c6c5a fails at +0/−63 with
+max |Δ| 1.5e-5; hold-z48-8635e528 at +976/−1360 with p90 |Δ| 0.
+
+**2. They come from the tile-centre reference.** perturb-emulate gained
+`centre` (reference at the tile's centre, the client's rule away from the
+origin's tile). It reproduces the GPU: hold-z48-04963511 −2.7σ at the origin
+vs −4.8σ at the centre (GPU −4.7σ), hold-z48-b69f499d +0.9σ vs −5.5σ. The
+final-z rounding (`zlo`, `zexact`: z = Z_hi + (Z_lo + dz), or exact, for the
+smoothing only) changes nothing. A rebase onto Z_hi + (Z_lo + dz) instead of
+the rounded z (`rebaselo`) fixes b69f499d (−5.5 → +2.0σ) and 04963511 (→
+−2.2σ) but not others; per-stage f64 ablations of the split step (`sa64`,
+`sb64`, `su64`, `sbc64`, `ssum64`, `dc64`) each fix a different subset, and
+only all of them together reach exact.
+
+**3. Their sign is decided by sub-tile rounding, not by the view.** New
+`jit=A:B` moves the centre reference by (A, B)/256 tile: the same pixels and
+the same truth, different f32 rounding. Over 12 jitters on each of the 20
+failing views (shipped split kernel, 240 renders), the sign statistic swings
+both ways on the same view (hold-z48-8635e528: −8.1, +7.9, +9.6, +14.9,
+−28.7σ; hold-z48-a0caa22f: +13.3 and −12.7σ) and 59/240 fail. A null model
+(`noise`: the f64 algorithm with independent unbiased ±2^-24 relative noise
+per step) stays within ±1.5σ, so the 4√n budget is right for independent
+errors; f32's errors are not independent. A 20×20 px block vote (also new,
+emulator only) shows the offset is tile-wide for a given reference (blocks
++5/−93 at one jitter, +86/−8 at another): **a per-tile common-mode offset of
+~1 ulp whose sign depends on where the reference sits.** No spatial test can
+tell it from a bias; only its size can.
+
+**4. Above 1e-3 iteration the signs balance.** The same 240 renders,
+counting only |Δ| > 1e-3: **0/240 fail** the sign axis (for example
++13/−8, +562/−567, +2338/−2256).
+
+**5. The real GPU agrees.** tolerance.mjs now also reports, without gating
+on it, the sign counts over |Δ| > 1e-3 (`signPosVisible`/`signNegVisible`,
+`signVisibleImbalanceOk`). `gpu-check --holdout 40 --min-zoom 33 --max-zoom
+60 --reference auto`, client lane, three old seeds plus a fresh one
+(2026-12-10), at K = 0 and K = 3 (`--far`). "Visible" = would pass if the sign
+axis counted only |Δ| > 1e-3, every other axis unchanged:
+
+| seed | K = 0 now → visible | K = 3 now → visible |
+|---|---|---|
+| 2026-11-19 | 35 → 39 | 34 → 39 |
+| 2026-11-25 | 36 → 40 | 31 → 38 |
+| 2026-11-30 | 33 → 38 | 28 → 39 |
+| 2026-12-10 (fresh) | 35 → 40 | 35 → 40 |
+| total of 160 | 139 → 157 | 128 → 156 |
+| z ≥ 46 views only | 72/83 → 83/83 | 60/83 → 82/83 |
+
+The old-seed numbers reproduce the 2026-11-25/30 runs exactly. What still
+fails is another class: hold-z48-75eb89aa (flip blob 42 > 24, also under the
+origin), hold-z34-d5b8120a (quantile drift 1.7–2.4%), hold-z37-1e6d666a (tile
+KS 0.011–0.012), hold-z36-44ce5b42 (interior Δ 0.575%), and
+hold-z36-29d2409e (visible sign too).
+
+**6. What a magnitude floor would cost.** It would stop the sign axis from
+seeing a coherent bias smaller than 1e-3 iteration. The pre-split G3 kernel
+(the f32 multiplier bias fixed 2026-11-18) is such a bias at z48: hold-z48-
+2adf7e9d +18030/−8451 (58.9σ) on all deltas, +434/−415 above 1e-3. At
+z33–z45, where that bias was found, the floored axis still flags it on 9 of
+64 holdout views (33 on all deltas; the shipped split kernel: 3 vs 7). So
+the floor keeps sensitivity at mid depths and gives it up at z46+ for
+biases too small to see. The flip, blob, calm, quantile, KS and interior
+axes are untouched.
+
+**Held for Ross: the truth tier's sign axis at z ≥ 46.** The f32 G3 kernel
+cannot pass the current sign axis reliably at z46–z48 (it fails ~10–20% of
+views, at random, depending on where the reference falls), and the per-stage
+ablation shows no cheap kernel fix. Removing the offset needs f64-class
+arithmetic in most stages of the step. Options:
+- **(a) recommended:** the sign axis counts only deltas above a visible
+  floor (1e-3 iteration measured here; an ulp-relative floor is the
+  alternative for high-iteration views). Truth tier only, the anchor tier
+  unchanged. It unblocks z ≥ 46 turn-on (83/83 at K = 0, 82/83 at K = 3).
+  It changes a gate, which is held;
+- (b) keep the axis, and keep G3 off at z ≥ 46 until a higher-precision
+  step exists, which is the depth where G3 is 13–24× faster than wasm;
+- (c) a block-level or bootstrap sign test: it does not help, because the
+  offset is tile-wide (point 3).
+
+**Next run.** If Ross has answered, act on it (under (a): make the floor a
+truth-tier budget in truth.json, rerun the four holdouts, then decompose
+the five remaining non-sign failures). Either way, when the machine is
+quiet: the first GPU-on e2e measurement, `run-e2e --variants
+main-dist:wasm,main-dist:gpu --filter grid-z4` (rebuild main-dist if its
+meta sha is not origin/main).

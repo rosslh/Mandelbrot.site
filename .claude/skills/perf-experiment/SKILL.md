@@ -781,13 +781,19 @@ policy above. Replace these estimates with measurements as items run.
      the untuned seed, with a lower exact share on every seed and ~3.5× the
      orbit time. The shipped rule (origin in its tile, else tile centre)
      stays; re-open only with a different idea of why the origin wins;
-  3. **now the blocker:** the residuals inside the window. On three seeds
-     (2026-11-19/25/30) most failures are z46–z48 views on the truth
-     tier's sign axis (small coherent bias, no flips), under every
-     reference rule, so no z ≥ 46 class is clean yet. Decompose them in
-     perturb-emulate first (list in LOG 2026-11-30). Older ones: five 2026-11-19 holdout failures
-     (hold-z41-13c8c542 and hold-z48-9493243b reproduce in perturb-emulate)
-     plus 2026-11-18's;
+  3. **now the blocker, decomposed 2026-12-10 (LOG) and held for Ross:**
+     the z46–z48 truth-tier sign-axis failures are a per-tile offset of
+     ~1 f32 ulp of the smoothed value whose sign depends on where the
+     reference sits (perturb-emulate `centre`/`jit`: the same view swings
+     −28.7σ to +14.9σ under sub-tile reference shifts; above |Δ| 1e-3 the
+     signs balance on 240/240 emulated and 83/83 GPU z ≥ 46 renders at
+     K = 0). No cheap kernel fix: removing it needs f64-class arithmetic in
+     most stages of the step. Decision for Ross: a visible-magnitude floor
+     on the truth tier's sign axis (recommended; GPU holdouts 139 → 157/160
+     at K = 0, 128 → 156/160 at K = 3), or keep z ≥ 46 off. Remaining
+     non-sign failures: hold-z48-75eb89aa (flip blob), hold-z34-d5b8120a
+     (quantile drift), hold-z37-1e6d666a (tile KS), hold-z36-44ce5b42
+     (interior Δ), hold-z36-29d2409e;
   4. supersampled/high-DPI shapes move the zoom window and were never
      gated;
   5. bindings 1–8 use the default storage-buffer limit; a ninth needs
