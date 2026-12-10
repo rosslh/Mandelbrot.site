@@ -4737,6 +4737,28 @@ arithmetic in most stages of the step. Options:
 - (c) a block-level or bootstrap sign test: it does not help, because the
   offset is tile-wide (point 3).
 
+**First GPU-on e2e measurement (not a verdict).** The load fell to 3.2 at
+02:15, so `run-e2e --variants main-dist:wasm,main-dist:gpu --filter grid-z4
+--rounds 3` ran on main-dist (b3b0f9a; client and wasm unchanged on main
+since). gpu-probe exit 0. Every gpu pass rendered 45/45 tiles on the GPU,
+every wasm pass 0. No A/A pair and one invocation, so it is a measurement:
+
+| case | wasm → gpu (median, n = 3) | change | cold |
+|---|---|---|---|
+| grid-z47-i50000 | 48266 → 3943 ms | −91.8% | 51308 → 4413 ms |
+| grid-z48-i48000 | 16498 → 2367 ms | −85.7% | 17489 → 2421 ms |
+| grid-z48-i20000 | 1776 → 549 ms | −69.1% | 1844 → 546 ms |
+| grid-z48-i800 | 709 → 476 ms | −32.9% | 738 → 507 ms |
+| grid-z45-i6400 | 404 → 450 ms | **+11.2%** | 506 → 511 ms |
+
+So the per-tile BigInt orbits fit in the e2e time: grid-z47 saves ~44 s a
+load, close to the in-page prototype's 56 → 2.3 s once ~1.6 s of
+orbits and dispatch is included. grid-z45 (spacing 2^-50, inside the
+window) is a tax: ~46 ms slower warm, equal cold. It should become its own
+routing question (a spacing or iteration-budget floor for the GPU) before
+any z < 46 class turns on. The 1-minute load read 47 right after the run
+(the VM again); the run's own medians are tight (±2..±377 ms).
+
 **Next run.** If Ross has answered, act on it (under (a): make the floor a
 truth-tier budget in truth.json, rerun the four holdouts, then decompose
 the five remaining non-sign failures). Either way, when the machine is
