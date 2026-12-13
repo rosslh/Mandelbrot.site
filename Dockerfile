@@ -40,7 +40,7 @@ ENV SUPABASE_PROJECT_ID=${SUPABASE_PROJECT_ID} \
 RUN npm run build
 
 # ---- Runtime stage --------------------------------------------------------
-FROM nginx:1.27-alpine AS runtime
+FROM nginx:1.31-alpine AS runtime
 
 COPY --from=builder /app/client/dist /usr/share/nginx/html
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
