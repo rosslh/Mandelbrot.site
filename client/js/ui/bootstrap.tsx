@@ -3,6 +3,10 @@ import { firstTileRenderedEvent } from "../MandelbrotLayer";
 import MandelbrotMap from "../MandelbrotMap";
 import { defaultConfig, parseShareParams } from "../config";
 import { createConfigStore } from "../state/configStore";
+import {
+  loadGpuPreference,
+  persistGpuPreference,
+} from "../state/gpuPreference";
 import { createUiState } from "../state/uiState";
 import { App } from "./App";
 
@@ -47,7 +51,11 @@ export async function bootstrapApp(): Promise<void> {
     );
   }
 
-  const store = createConfigStore(initialConfig, overrides);
+  const store = createConfigStore(initialConfig, {
+    ...overrides,
+    useGpu: loadGpuPreference(),
+  });
+  persistGpuPreference(store.signals.useGpu);
   const ui = createUiState();
   const map = new MandelbrotMap({ htmlId: MAP_HTML_ID, store });
 

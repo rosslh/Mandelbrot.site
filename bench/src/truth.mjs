@@ -364,6 +364,19 @@ export function compareToTruth(values, truthRows) {
   };
 }
 
+// Copy of a values buffer with every escaper within `invisibleDelta`
+// iterations of truth set equal to it, so that no axis of the tier judges a
+// difference nobody can see (Ross, 2026-12-29; truth.json). Escaper/interior
+// flips are always visible and stay.
+export function ignoreInvisible(values, truthRows, invisibleDelta) {
+  const judged = Float32Array.from(values);
+  for (const { pixel, value } of truthRows) {
+    const t = Math.fround(value);
+    if (Math.abs(judged[pixel] - t) <= invisibleDelta) judged[pixel] = t;
+  }
+  return judged;
+}
+
 // Sampled truth-tier verdict. Shared axes keep the anchor tier's budgets
 // (anchor.json statisticalBudgets): flip imbalance, sign imbalance and
 // central-quantile drift. extraBudgets (truth.json) add absolute bounds on

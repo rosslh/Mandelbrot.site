@@ -6,13 +6,16 @@
 // spawns), so the visit sends no analytics and stays out of the real-view data the benchmark
 // corpus is built from.
 //
-//   node .claude/skills/improve-performance/smoke-live.mjs [--no-gpu] [--expect-lane gpu|wasm] [url]
+//   node .claude/skills/improve-performance/smoke-live.mjs [--no-gpu | --use-gpu] [--expect-lane gpu|wasm] [url]
 //     (default url https://mandelbrot.site/)
 //
 // The summary counts loaded tiles by the lane that rendered them (the tile canvas's data-lane
 // marker: "gpu" or "wasm"; "none" on builds that predate the marker). --expect-lane fails the run
-// unless every loaded tile came from that lane: use it on a view the GPU lane covers, to confirm
-// the deployed lane is actually serving tiles.
+// unless every loaded tile came from that lane.
+//
+// --use-gpu turns on the site's "Use GPU when possible" setting (off by default) before loading, by
+// saving it as the client does (client/js/state/gpuPreference.ts). With --expect-lane gpu and a
+// covered view (z46-z60, power 2), it confirms the deployed GPU renderer is serving tiles.
 //
 // --no-gpu launches Chrome with --disable-gpu: navigator.gpu still exists but requestAdapter()
 // returns null, the "no usable GPU" case, so the run exercises the wasm fallback lane. Without
@@ -28,10 +31,11 @@ const puppeteer = require('puppeteer');
 
 const args = process.argv.slice(2);
 const noGpu = args.includes('--no-gpu');
+const useGpu = args.includes('--use-gpu');
 const expectLaneIndex = args.indexOf('--expect-lane');
 const expectLane = expectLaneIndex >= 0 ? args[expectLaneIndex + 1] : null;
 const url =
-  args.find((arg, index) => !arg.startsWith('--') && index !== expectLaneIndex + 1) ?? 'https://mandelbrot.site/';
+  args.find((arg, index) => !arg.startsWith('--') && args[index - 1] !== '--expect-lane') ?? 'https://mandelbrot.site/';
 const host = new URL(url).hostname;
 const MIN_TILES = 8;
 const QUIET_MS = 2500; // the same "grid is done" rule as bench/src/run-e2e.mjs
@@ -48,6 +52,10 @@ const page = await browser.newPage();
 await page.setViewport({ width: 1600, height: 900 });
 const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(String(e).slice(0, 300)));
+
+if (useGpu) {
+  await page.evaluateOnNewDocument(() => localStorage.setItem('mandelbrot-use-gpu', 'true'));
+}
 
 const started = Date.now();
 await page.goto(url, { waitUntil: 'load', timeout: TIMEOUT_MS });

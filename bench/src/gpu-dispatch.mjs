@@ -1,10 +1,9 @@
-// Worst-case GPU dispatch time for the WebGPU lane's perturbation kernel
-// (G3 must-fix 2, bench/LOG.md 2026-11-19): the lane's work cap
-// (gpu.js GPU_MAX_WORK = pixels x budget <= 2^32) was sized for df32, so this
-// times single tiles at the cap's edge through the client lane itself
-// (/client/js/gpu.js), alone and with N lanes (one device each, production's
-// one-device-per-worker shape) rendering at once. A tile's wall time bounds
-// its command buffer's GPU time, which is what a GPU watchdog cuts off.
+// Worst-case tile time of the GPU renderer: single tiles at the edge of its
+// coverage (gpuSupport.js: 200 px, budget 100000) through the client's own
+// module (/client/js/gpu.js), alone and with N lanes (one device each,
+// production's one-device-per-worker shape) rendering at once. Use it to weigh
+// gpuPerturb.js MAX_JOB_STEPS: a tile is split into jobs of that size, which
+// bound what an OS watchdog sees, and smaller jobs slow the tile down.
 //
 //   node src/gpu-dispatch.mjs [--rounds 3] [--pool 7] [--filter <s>]
 //
@@ -15,20 +14,11 @@ import { isHardwareWebGPU, probeGpu } from "./gpu-probe.mjs";
 import { caseToWasmArgs } from "./normalize.mjs";
 import { startSession } from "./session.mjs";
 
-// Covered by the perturbation window (2^-65.5..2^-37.5 at these sizes) and
-// at or near GPU_MAX_WORK. The cusp views put every pixel next to the
+// At the budget cap. The cusp views put every pixel next to the
 // parabolic point 0.25, where exterior pixels escape after ~pi / sqrt(eps)
 // steps (far past the budget) and interior ones converge slowly, so few
 // retire early; the pf64 grids are the heaviest real views.
 const CASES = [
-  { id: "cusp-z40-i100000", re: "0.25", im: "0", zoom: 40, iterations: 100000 },
-  {
-    id: "cusp-z40-i100000-off",
-    re: "0.2500000000005",
-    im: "0.0000000000003",
-    zoom: 40,
-    iterations: 100000,
-  },
   { id: "cusp-z50-i100000", re: "0.25", im: "0", zoom: 50, iterations: 100000 },
   {
     id: "z47-i100000",
@@ -43,14 +33,6 @@ const CASES = [
     im: "-7.752127428872768e-7",
     zoom: 48,
     iterations: 100000,
-  },
-  {
-    id: "cusp-z40-512px-i16384",
-    re: "0.25",
-    im: "0",
-    zoom: 40,
-    iterations: 16384,
-    tileSize: 512,
   },
 ];
 
@@ -69,7 +51,7 @@ function parseArgs(argv) {
 function request(benchCase) {
   const [payload] = caseToWasmArgs(benchCase, {
     exponent: 2,
-    tileSize: benchCase.tileSize ?? 200,
+    tileSize: 200,
     smoothColoring: true,
   });
   return {

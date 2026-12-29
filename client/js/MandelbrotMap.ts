@@ -18,9 +18,11 @@ import {
 } from "./config";
 import { ConfigStore } from "./state/configStore";
 import {
+  CalculateRequest,
   RecolorResponse,
   TaskThread,
   TileRect,
+  TileRenderPayload,
   WorkerRequest,
 } from "./protocol";
 import {
@@ -30,7 +32,8 @@ import {
   scaledDifference,
 } from "./highPrecision";
 import { drawTierOverlay } from "./tierOverlay";
-import { forcedRenderLane } from "./renderLane";
+import { gpuCovers } from "./gpuSupport";
+import { gpuFailureInjection } from "./state/gpuPreference";
 
 type QueuedTileTask = {
   id: string;
@@ -135,6 +138,10 @@ class MandelbrotMap extends L.Map {
   // mapping elsewhere (the save dialog's preview) can follow rebuilds, which
   // change no config signal; replaced only when its contents change.
   readonly paletteCdfSignal = signal<Float32Array | null>(null);
+  // Whether the GPU drew any of the current view's tiles, and whether it
+  // stopped responding and turned the setting off. Shown beside the setting.
+  readonly gpuActiveSignal = signal(false);
+  readonly gpuStoppedSignal = signal(false);
   // Increments whenever a recolor pass or full re-render starts, so stale
   // in-flight recolor results are dropped instead of painting mixed palettes.
   private recolorGeneration = 0;
@@ -257,6 +264,7 @@ class MandelbrotMap extends L.Map {
       this.applyDetectedPaletteRange();
     });
     this.on("zoomend", () => {
+      this.updateGpuActive();
       this.cancelTileTasksOnWrongZoom();
       this.rebaseOriginIfNeeded();
       this.publishViewState();
@@ -274,6 +282,7 @@ class MandelbrotMap extends L.Map {
     // further clips it to the pixels actually on screen.
     this.mandelbrotLayer.on("tileunload", (event: L.TileEvent) => {
       this.tileCache.remove(event.coords);
+      this.updateGpuActive();
     });
     this.mandelbrotLayer.on("loading", () => {
       this.layerLoading = true;
@@ -979,6 +988,43 @@ class MandelbrotMap extends L.Map {
   invalidateTileCache() {
     this.renderGeneration += 1;
     this.tileCache.clear();
+    this.updateGpuActive();
+  }
+
+  /** The GPU half of an on-screen tile's request, or undefined to render it
+   * with wasm. Only on-screen tiles ask for the GPU: exports and animations
+   * must not depend on a device setting. */
+  gpuRequest(payload: TileRenderPayload): CalculateRequest["gpu"] {
+    return this.config.useGpu && gpuCovers(payload)
+      ? { inject: gpuFailureInjection }
+      : undefined;
+  }
+
+  /** Applies a change of the GPU setting, re-rendering only a view the GPU
+   * can draw (every tile of a view shares the properties that decide it). */
+  applyGpuSettingChange() {
+    this.gpuStoppedSignal.value = false;
+    const zoom = this.getZoom();
+    const tile = { xMin: 0, xMax: 1, yMin: 0, yMax: 1, zoom };
+    if (gpuCovers(this.mandelbrotLayer.buildTilePayload(tile))) {
+      this.refresh();
+    }
+  }
+
+  /** The GPU crashed, hung or would not start: turn the setting off, so a bad
+   * driver does not fail on every visit. The wasm finishes the view, since
+   * each tile reads the setting when a worker picks it up. */
+  handleGpuStopped() {
+    if (this.config.useGpu) {
+      this.config.useGpu = false;
+      this.gpuStoppedSignal.value = true;
+    }
+  }
+
+  updateGpuActive() {
+    this.gpuActiveSignal.value = this.tileCache
+      .tilesAtZoom(this.getZoom())
+      .some((tile) => tile.canvas.dataset.lane === "gpu");
   }
 
   private async createPool() {
@@ -1018,11 +1064,6 @@ class MandelbrotMap extends L.Map {
     });
     this.pool = Pool(async () => {
       const worker = await spawn(new Worker("./worker.js"));
-      // WebGPU lane: switched on only by the localhost-only forced-lane
-      // switch until it covers views in production (renderLane.ts).
-      if (forcedRenderLane) {
-        await worker({ type: "configureLane", payload: forcedRenderLane });
-      }
       if (warmGeneralKernel) {
         await worker({ type: "warmupGeneral" });
       }

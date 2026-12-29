@@ -182,97 +182,22 @@ const supportsRelaxedSimd = WebAssembly.validate(
         imageHeight: 128,
       });
 
-    // WebGPU lane (backlog G2). Off unless the main thread switches it on
-    // with a "configureLane" request; today only the localhost-only
-    // forced-lane switch does (see renderLane.ts), so production loads never
-    // touch the GPU. When on, covered tiles render their escape values on
-    // the GPU and color them through the same wasm recolor path as cached
-    // tiles; any GPU error renders that tile through wasm instead, and a
-    // lost device turns the lane off for this worker.
+    // The GPU renderer (gpu.js), started by the first tile that asks for it
+    // and started again if its device was lost since.
     let gpuLane = null;
-    const configureLane = async ({ lane, inject }) => {
-      if (lane !== "gpu") {
-        gpuLane = null;
-        return "wasm";
-      }
-      try {
-        const module = await import("./gpu.js");
-        // Kept as the lane object itself: its `usable` getter must stay
-        // live, so it turns false when the device is lost.
-        gpuLane = await module.createGpuLane({ inject });
-      } catch (gpuError) {
-        console.warn("GPU lane unavailable, using wasm:", gpuError);
-        gpuLane = null;
-        return "wasm";
-      }
-      // Compile and run each kernel once at the default tile size, so the
-      // first real tile neither pays the driver's first-dispatch cost nor
-      // regrows the buffers. A failed warmup keeps the lane: tiles still try
-      // it and fall back per tile (this is the "lost" injection's path), and
-      // a lost device turns it off.
-      const warmups = [
-        // df32 direct: a boundary-crossing shallow view.
-        {
-          originRe: "-0.75",
-          originIm: "0",
-          bounds: { xMin: 2.5, xMax: 3, yMin: 2.4, yMax: 2.9, zoom: 2 },
-          zoomOffset: 0,
-        },
-        // Perturbation (its pipelines, block tree and reference-orbit path):
-        // a deep dendrite tile.
-        {
-          originRe: "0",
-          originIm: "1",
-          bounds: { xMin: 2621, xMax: 2622, yMin: 2621, yMax: 2622, zoom: 12 },
-          zoomOffset: 28,
-        },
-      ];
-      for (const view of warmups) {
-        const payload = {
-          ...view,
-          maxIterations: 200,
-          power: 2,
-          imageWidth: 200,
-          imageHeight: 200,
-          smoothColoring: true,
-        };
-        if (!gpuLane.covers(payload)) continue;
-        try {
-          await gpuLane.renderValues(payload);
-        } catch (gpuError) {
-          console.warn(
-            "GPU lane warmup failed; tiles fall back per tile:",
-            gpuError,
-          );
-        }
-      }
-      return "gpu";
-    };
 
-    const getGpuTile = async (params) => {
-      const { values, minIter, maxIter, tier } =
-        await gpuLane.renderValues(params);
-      const image = wasm.recolor_tile(values, params.coloring);
+    const getGpuTile = async (params, { inject }) => {
+      const { createGpuLane } = await import("./gpu.js");
+      if (!gpuLane?.usable) {
+        gpuLane = await createGpuLane({ inject });
+      }
+      const { values, ...stats } = await gpuLane.renderValues(params);
       return {
-        image,
+        image: wasm.recolor_tile(values, params.coloring),
         values: params.includeValues ? values : null,
-        minIter,
-        maxIter,
-        tier,
+        ...stats,
         lane: "gpu",
       };
-    };
-
-    const getTile = async (params) => {
-      if (gpuLane && gpuLane.usable && gpuLane.covers(params)) {
-        try {
-          return await getGpuTile(params);
-        } catch (gpuError) {
-          console.warn("GPU tile failed, rendering with wasm:", gpuError);
-          if (!gpuLane.usable) gpuLane = null;
-        }
-      }
-      return getWasmTile(params);
     };
 
     const getWasmTile = (params) => {
@@ -344,9 +269,9 @@ const supportsRelaxedSimd = WebAssembly.validate(
     expose(async (request) => {
       switch (request.type) {
         case "calculate":
-          return await getTile(request.payload);
-        case "configureLane":
-          return await configureLane(request.payload);
+          return request.gpu
+            ? await getGpuTile(request.payload, request.gpu)
+            : getWasmTile(request.payload);
         case "julia":
           return getJulia(request.payload);
         case "distanceEstimate":

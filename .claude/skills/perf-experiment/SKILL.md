@@ -83,6 +83,36 @@ Decided by Ross 2026-11-12 (LOG entry of the same date). The wasm lanes have
 had their byte-exact headroom mined (see the settled verdicts below); the
 next large wins are expected from rendering tiles on the GPU.
 
+**How it ships (Ross, issue #58; LOG 2026-12-29): an opt-in setting, "Use GPU
+when possible", off by default.** So the wasm lanes stay the default renderer
+for every visitor, and a GPU win reaches only those who turn the setting on.
+
+- **What the GPU draws** is decided by `gpuCovers` in
+  `client/js/gpuSupport.js`: power 2, standard coloring, 200 px tiles (1×
+  supersampling), budget ≤ 100,000, and pixel spacing from just below 2^-50 to
+  2^-65.5 (z46–z60). It starts where the wasm switches to perturbation, a
+  constant in code and so the same on every device; the size of the win is
+  not. Everything else is wasm, the setting on or not.
+- **Only on-screen tiles ask for the GPU.** Exports and animations always
+  use wasm, so their output never depends on a device setting. The setting is
+  hidden without a hardware adapter and on phones.
+- **There is one GPU kernel**, `client/js/gpuPerturb.js`. The shallow df32
+  kernel was removed; it is in git history before 2026-12-29.
+- **GPU work is split into jobs** of at most `MAX_JOB_STEPS`, two queued per
+  tile, so a slow GPU stays under the ~2 s driver watchdog. Don't raise it for
+  speed on the M1 Pro alone.
+- **A dead GPU turns the setting off.** If it won't start, is lost while
+  rendering or makes no progress for 15 s, wasm finishes the view and the
+  setting stays off until the user turns it back on. A single failed tile
+  just falls back to wasm.
+- **Settled, needs Ross to re-open:** turning the GPU on by default; racing
+  the GPU against the CPU or splitting a view between them (rejected as more
+  machinery than a fixed cutoff needs; revisit only if the cutoff proves wrong
+  on other devices).
+- **Changing coverage changes the interface.** The setting's tooltip
+  (`RenderSettingsPanel.tsx`) states the starting magnification, power and
+  supersampling, so update it in the same change.
+
 - **Role: final tiles, not previews.** Where a hardware WebGPU adapter is
   available, the GPU renders the tile the user keeps. Its output is judged
   by the **statistical-equivalence tier against the pinned anchor**
@@ -110,11 +140,12 @@ next large wins are expected from rendering tiles on the GPU.
   working.** Ross pre-approved GPU-lane ships that stay inside this policy
   (2026-11-12), so they are not held. Each must pass improve-performance's
   "GPU ship gates", including both lanes, an injected GPU failure, and the
-  two-lane live smoke test after deploy. Land lane code turned off first,
-  then turn it on one view class at a time. That keeps every step small
-  enough to verify and to revert. Anything outside the policy (anchor or
-  budget changes, a wasm-lane output change, a new dependency, a tax) is
-  still held.
+  two-lane live smoke test after deploy. Widen coverage one view class at a
+  time, which keeps every step small enough to verify and to revert, and only
+  for classes where the GPU also wins end to end. With the setting off,
+  nothing may change: no tax, no GPU work beyond the check for an adapter.
+  Anything outside the policy (on by default, anchor or budget changes, a
+  wasm-lane output change, a new dependency, a tax) is still held.
 
 ### Precision and pathway coverage
 
@@ -126,7 +157,7 @@ measured against the anchor):
 | technique | covers about | notes |
 |---|---|---|
 | plain f32 direct | zoom ≲ 12 | 24-bit mantissa; light views, startup-dominated |
-| double-single (df32) direct | zoom ≲ 35–40 | ~2x f32 ops per op, ~48-bit mantissa (< f64's 53) |
+| double-single (df32) direct | zoom ≲ 24 (measured) | settled negative: 4–6x slower than wasm |
 | f32 perturbation (deltas on GPU, reference orbit from wasm) | zoom ≳ 13 up to ~120 | rebasing (Zhuoran) for glitches; f32 exponent range ends near 2^-126 |
 | rescaled/extended-exponent deltas | deeper | float-exp analogue; traffic-gated like the z400+ item |
 
@@ -187,15 +218,21 @@ including the tier reported to tierOverlay.
     `src/truth.mjs`): BigInt truth for every pixel of the tile (or
     `--samples N`, a uniform sample), judged by the same statistical tier
     and budgets with truth as the reference, printed beside the anchor's
-    own error against the same truth. Truth is cached under
+    own error against the same truth. Differences up to `invisibleDelta`
+    are ignored in the verdict; the `gpu` and `anchor` summary lines above it
+    still report the raw output. Truth is cached under
     `results/truth-cache`. `--reference auto` switches at truth.json's
     `crossoverSpacingLog2`;
   - `gpu-truth` (BigInt arbiter when the GPU and the anchor disagree);
-  - `gpu-decompose` and `gpu-throughput` (where GPU time goes);
+  - `gpu-dispatch` (the slowest tiles in coverage, alone and with 7 at once;
+    run it after any kernel or job-size change);
   - `gpu-periodicity` (G3 prototype loop and Mariani configs, timed and
     output-checked against no periodicity; `--pool 7` for production's
     one-device-per-worker shape, `--deep` for the z36–z48 grids);
-  - `lane-check` and run-e2e `:gpu`/`:wasm` on built dists.
+  - `lane-check` and run-e2e `:gpu`/`:wasm` on built dists. Both use the
+    localhost-only `?lane=gpu|wasm`, which overrides the setting for one load
+    without saving it. `gpuFail=shader|start-hang|lost|render-hang|tile`
+    injects a failure (`client/js/state/gpuPreference.ts`).
 - **The anchor is f64 direct, so its own precision runs out with depth**
   (53 − log2(1/spacing) sub-pixel bits). From about z35 it is less accurate
   than an f32-perturbation GPU kernel, and its coordinate rounding comes out
@@ -624,74 +661,25 @@ Ranked by the absolute time each could save on the slowest e2e cases,
 prerequisites first. These ship incrementally under the "WebGPU lane"
 policy above. Replace these estimates with measurements as items run.
 
-- **G1. GPU-capable harness (prerequisite for every GPU verdict).**
-  - ~~run-e2e: record the gpu-probe adapter in the results meta and refuse
-    to time when the probe fails~~ **done 2026-11-13**: `meta.gpu`
-    (adapter, hardware, worker availability); refuses without a hardware
-    adapter; `--no-gpu` (Chrome `--disable-gpu`) times the fallback lane,
-    `--allow-no-gpu` times anyway. gpu-probe.mjs exports `probeGpu()`.
-  - the client-side items below (forced-lane switch, lane marker, failure
-    injection) need lane code to switch, so they land with G2's first
-    (turned-off) ship rather than on their own. **Built 2026-11-13 on
-    branch `perf/gpu-lane-skeleton`** (LOG entry): `?lane=gpu|wasm` and
-    `&gpuFail=shader|lost|tile` (localhost only), `data-lane` on tiles,
-    `src/lane-check.mjs`, run-e2e `dist:gpu`/`dist:wasm` variants, and
-    **`src/gpu-check.mjs`**, the GPU statistical gate vs the anchor with a
-    GPU A/A check and `--holdout`; smoke-live `--expect-lane` is on `main`.
-    **All on `main` since 2026-11-14** (shipped with G2, switched off);
-  - a forced-lane switch for A/B runs and correctness checks, so one
-    build can be made to render all-wasm or GPU-where-covered (a build
-    define or a dev-only query parameter that production ignores —
-    never a user-visible setting);
-  - pixel-check / validate / enrich `--statistical`: render corpus cases
-    through the GPU lane (via the built client or a page that loads the
-    shader module) and diff the values buffer against the anchor;
-  - a GPU A/A check: two runs of one GPU build must be identical on this
-    machine, or the gate cannot tell kernel changes from GPU
-    nondeterminism;
-  - the safety hooks the GPU ship gates rely on: an observable marker of
-    which lane rendered a tile (for the live smoke test), a test-build
-    way to inject a GPU failure (device lost, invalid shader), and
-    smoke-live.mjs checking the marker. `smoke-live.mjs --no-gpu`
-    (Chrome `--disable-gpu`: no adapter) already covers the fallback
-    lane. Chrome 136's `--disable-features=WebGPU`, `--disable-webgpu`
-    and `--disable-blink-features=WebGPU` do not hide WebGPU, so don't
-    rely on them.
-- **G2. Lane skeleton + f32 direct quadratic kernel (end-to-end proof).**
-  - adapter/device per worker vs one GPU owner (measure, see the rules
-    above);
-  - compute pass writing escape values, readback, existing wasm coloring
-    of the returned values (or a shader coloring pass, measured);
-  - warmup at pool spawn, per-tile wasm fallback on any GPU error.
-  Covers only shallow views (z ≲ 12, 35% of views but ms-scale tiles), so
-  the win, if any, is small; its job is to measure the lane's fixed costs
-  (device creation, pipeline compile, submit + readback per tile) against
-  the ~190 ms per-load dispatch floor and the light grids (grid-z20). Find
-  the measured f32 precision cutoff against the anchor here.
-  **Status 2026-11-13 (LOG): built on `perf/gpu-lane-skeleton`, switched
-  off.** **Shipped to `main` switched off 2026-11-14** (LOG): three valid
-  lane-off verdict runs, no case significant, 0 GPU tiles on a no-parameter
-  load, wasm byte-identical. Before any view turns the lane on, fix the
-  2026-11-14 review's three items: an fma-free (or self-tested) df32
-  two-product, a work cap re-measured for df32 (or chunked dispatch), and
-  a timeout on lane start-up. Run lane-check gate runs with `--expect`.
-  Measured: plain f32 fails the statistical tier even at z2 (structured
-  one-directional sub-ulp deltas), so the kernel is df32. The Metal backend
-  reassociates floats, so every error-free-transform intermediate needs an
-  opaque XOR barrier; fma() is truly fused. df32's measured cutoff is pixel
-  spacing 2^-29 (zoom 24; 355/355 holdout views pass). z25–z29 views fail
-  intermittently on sign balance, cause open. Forced on, df32 is slower
-  than wasm on light views (indicative: z11-i20000 +70%, grid-z20 +10%).
-  **Decomposed 2026-11-15 (LOG; `src/gpu-decompose.mjs`,
-  `src/gpu-throughput.mjs`):** start-up is ~5–8 ms per worker, the fixed
-  submit→readback round trip is 2.8 ms per tile, and one GPU owner equals
-  per-worker devices on GPU time, because the GPU is saturated either way
-  (keep per-worker: coloring stays parallel). df32 costs 5–8× plain f32 per
-  iteration and is 4–6× slower than the wasm pool wherever it has work, so
-  **turning df32 direct on is settled negative on this GPU.** Re-open only
-  for a cheaper extended-precision scheme, or if wasm's interior shortcuts
-  are matched on the GPU and a view class then wins.
-- **G3. GPU perturbation, quadratic (the big one).** **Prototype measured
+- ~~**G1. GPU-capable harness**~~ **done 2026-11-14**: the adapter check and
+  `meta.gpu` in run-e2e, the lane override, `data-lane` on tiles, failure
+  injection, gpu-check with its A/A check and holdout, and smoke-live's lane
+  options. Chrome 136's `--disable-features=WebGPU`, `--disable-webgpu` and
+  `--disable-blink-features=WebGPU` do not hide WebGPU; use `--disable-gpu`.
+- ~~**G2. Direct (shallow) kernel**~~ **settled negative, removed
+  2026-12-29.** Plain f32 fails the statistical tier even at z2, and df32 is
+  4–6× slower than the wasm pool wherever it has work (LOG 2026-11-15).
+  Re-open only for a cheaper extended-precision scheme. What it taught:
+  - start-up is ~5–8 ms per worker, so nothing warms the GPU at pool spawn
+    (dropping the warmup cost nothing measurable, LOG 2026-12-29);
+  - submit → readback is ~2.8 ms per tile;
+  - one GPU owner equals per-worker devices on GPU time, so keep per-worker,
+    which leaves coloring parallel;
+  - the Metal backend reassociates floats, so error-free transforms need an
+    opaque XOR barrier on every intermediate.
+- **G3. GPU perturbation, quadratic (the big one).** **Shipped behind the
+  setting 2026-12-29** (LOG): z46–z60. What is left is at the end of this
+  item; the rest is how it got here. **Prototype measured
   2026-11-15 (LOG):** `bench/page/gpu-perturb.js`, gated with `gpu-check
   --module`, uses a BigInt orbit in JS, stored as f32 hi+lo. A hi-only
   orbit shifts whole tiles one way, because Z_n's rounding is common to
@@ -768,58 +756,43 @@ policy above. Replace these estimates with measurements as items run.
   give the K = 0 output at every distance. The 2^32 work cap is measured
   safe for the split step (`src/gpu-dispatch.mjs`: z47 i100000 at the cap's
   edge, 147 ms alone, < 1 s with 7 devices).
-  **Before any view turns it on:**
-  1. ~~the per-tile BigInt orbit cost~~ **measured 2026-11-30 (LOG;
-     `src/gpu-orbit.mjs`):** ~2.5–3.3 ms per 10k iterations, so at most
-     ~0.1–0.2 s per load spread over 7 workers on grid-z47 (GPU render
-     ~2.3 s, wasm ~45 s) and a few ms on light views. No sharing needed;
-     confirm it in the first GPU-on e2e run (`main-dist:wasm,main-dist:gpu
-     --filter grid-z4`);
-  2. ~~which point to reference~~ **settled 2026-11-30 (LOG):** the
-     longest orbit among five in-tile candidates passes 98/120 at K = 3 vs
-     93/120 for the tile centre (origin rule at K = 0: 104/120), only +1 on
-     the untuned seed, with a lower exact share on every seed and ~3.5× the
-     orbit time. The shipped rule (origin in its tile, else tile centre)
-     stays; re-open only with a different idea of why the origin wins;
-  3. **now the blocker, decomposed 2026-12-10 (LOG) and held for Ross:**
-     the z46–z48 truth-tier sign-axis failures are a per-tile offset of
-     ~1 f32 ulp of the smoothed value whose sign depends on where the
-     reference sits (perturb-emulate `centre`/`jit`: the same view swings
-     −28.7σ to +14.9σ under sub-tile reference shifts; above |Δ| 1e-3 the
-     signs balance on 240/240 emulated and 83/83 GPU z ≥ 46 renders at
-     K = 0). No cheap kernel fix: removing it needs f64-class arithmetic in
-     most stages of the step. Decision for Ross: a visible-magnitude floor
-     on the truth tier's sign axis (recommended; GPU holdouts 139 → 157/160
-     at K = 0, 128 → 156/160 at K = 3), or keep z ≥ 46 off. Remaining
-     non-sign failures: hold-z48-75eb89aa (flip blob), hold-z34-d5b8120a
-     (quantile drift), hold-z37-1e6d666a (tile KS), hold-z36-44ce5b42
-     (interior Δ), hold-z36-29d2409e;
-  4. supersampled/high-DPI shapes move the zoom window and were never
-     gated;
+  Settled on the way: per-tile BigInt orbits cost at most ~0.1–0.2 s a load
+  (`src/gpu-orbit.mjs`), so no sharing is needed; and the reference is the
+  origin in its own tile, else the tile centre (the longest of five
+  candidates was not worth its cost). Both LOG 2026-11-30.
+  **Open, in order:**
+  1. **slower GPUs are unmeasured.** Every number is from one M1 Pro. The
+     job size, the 15 s timeout and the z46 start need a run on integrated
+     graphics, ideally on Windows;
+  2. **supersampled and high-DPI tiles** (400 px and up) were never gated.
+     wasm switches a level or two earlier there, so the z range moves too;
+  3. **smaller jobs without the idle GPU.** A job waits for its slowest pixel,
+     so splitting costs 10% on grid-z47. Jobs that cap iterations and resume
+     from saved state, rather than cap pixels, would keep every pixel busy;
+  4. **z33–z45** stays wasm: accurate enough, but slower end to end on
+     grid-z45 (+11%, 2026-12-10). Only a high-iteration class could win there.
   5. bindings 1–8 use the default storage-buffer limit; a ninth needs
      `requiredLimits`.
+
+  **The truth tier ignores differences nobody can see (Ross, 2026-12-29).**
+  An escaper within truth.json's `invisibleDelta` (1e-4 iterations) of truth
+  counts as equal to it on every axis. That settles the z ≥ 46 sign failures
+  held since 2026-12-10. The size was measured (LOG 2026-12-29): 1e-4 moves
+  the default colors by at most 1 level in 255, while 1e-3 moved them by up
+  to 5, so do not raise it to pass a kernel. The pre-split kernel's bias is
+  still caught. z46–z60 holdouts pass 398/400. The two known failures are
+  marginal sign imbalances, each at one reference position only:
+  hold-z48-5bf80650 (`--far 0`) and hold-z48-9f5669a0 (`--far 3`).
   The pf64-vs-truth question is
   no longer a blocker: f64 perturbation emulated in JS matches truth
   (39,931/40,000 exact on user-z48-i800), so wasm pf64's error is a wasm
   implementation bug, a wasm-lane accuracy item whose fix is held.
-  Reference orbit from
-  the existing wasm orbit code uploaded as a storage buffer; f32 pixel
-  deltas with rebasing; covers z ≳ 13 into the pf64 range. Precision case
-  (LOG 2026-11-13): f32 deltas keep ~24 sub-pixel bits at any depth, while
-  f64 direct has 53 − log2(1/spacing) (24 at z24, 20 at z28), so f32
-  perturbation should pass the tier from about z24 down at plain-f32 speed,
-  exactly the range df32 direct could not reach. gpu-check needs a
-  reference-orbit export from the wasm to gate it. Targets:
-  grid-z28-i50000 (~3 s), z36-i51200, z46, grid-z47-i50000 (~45 s),
-  grid-z48-i48000, z48-i20k. Compare against a df32 direct kernel for the
-  z13–40 range before committing to either there. Interior-heavy tiles:
-  answered 2026-11-17, fills ported to the GPU (shallow block tree, above).
-- **G4. Multibrot exponents on the GPU** (grid-z30-e6, the e52 view): the
-  general-exponent step, direct and perturbation. After G3.
+- **G4. Multibrot exponents on the GPU** (the e52 view): the general-exponent
+  perturbation step, at the depths the setting covers.
 - **G5. Deep tiers (float-exp, z ≥ 250).** Extended-exponent or rescaled
   deltas; traffic-gated like the wasm z400+ item.
 - **G6. Shader-side coloring and direct canvas present.** Skip the values
-  readback when `includeValues` is off; only once G2/G3 show readback or
+  readback when `includeValues` is off; only once a profile of G3 shows readback or
   wasm coloring in the profile.
 
 ### Direct (f64) wasm tier — fallback lane and regression guard (was the focus under the 2026-07-09 directive)

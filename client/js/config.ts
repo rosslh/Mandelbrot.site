@@ -38,6 +38,12 @@ export type MandelbrotConfig = {
   // browser for anti-aliasing). See supersamplingFactor for how the values
   // resolve.
   supersampling: string;
+  // Render tiles on the GPU where it is supported and faster (deep zooms; see
+  // gpuSupport.js). A preference, not a status: it stays on over views the
+  // GPU does not draw. Written by the user, and turned off when the GPU stops
+  // responding (MandelbrotMap.handleGpuStopped). Saved on the device (see
+  // gpuPreference.ts).
+  useGpu: boolean;
   // Diagnostics: tint each tile by the precision tier (direct f64 /
   // perturbation f64 / hybrid float-exp) that rendered it (issue #50).
   showTierOverlay: boolean;
@@ -103,6 +109,7 @@ export const defaultConfig: MandelbrotConfig = {
   colorSpace: 2,
   reverseColors: false,
   supersampling: "layout",
+  useGpu: false,
   showTierOverlay: false,
   smoothColoring: true,
   coloringMethod: "standard",
@@ -200,8 +207,8 @@ type BaseSpec = {
   // Also rendered as the id/name of the setting's input element, which the
   // stylesheet and <label for> wiring rely on.
   key: keyof MandelbrotConfig;
-  // Query parameter in share URLs; settings without one (supersampling) are
-  // device-specific and deliberately not shared.
+  // Query parameter in share URLs; settings without one (supersampling,
+  // useGpu) are device-specific and deliberately not shared.
   urlParam?: string;
   effect: SettingEffect;
 };
@@ -324,6 +331,9 @@ export const settingsSchema: SettingSpec[] = [
     effect: "rerender",
   },
   { key: "supersampling", control: "select", effect: "rerender" },
+  // Effect "none": the wiring re-renders only a view the GPU can draw
+  // (applyGpuSettingChange).
+  { key: "useGpu", control: "checkbox", effect: "none" },
   // Diagnostics overlay: toggling it only draws/clears a cosmetic overlay on
   // the already-rendered tiles, so its effect is "none" and the wiring
   // repaints the on-screen tiles explicitly (see wireCheckboxInput).

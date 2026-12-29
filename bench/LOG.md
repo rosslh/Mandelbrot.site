@@ -4765,3 +4765,152 @@ the five remaining non-sign failures). Either way, when the machine is
 quiet: the first GPU-on e2e measurement, `run-e2e --variants
 main-dist:wasm,main-dist:gpu --filter grid-z4` (rebuild main-dist if its
 meta sha is not origin/main).
+
+## 2026-12-29 — SHIPPED (issue #58, setting off by default): the GPU becomes an opt-in setting for z46–z60; df32 kernel removed; GPU work split into jobs
+
+Machine: Apple M1 Pro (8 cores), Chrome for Testing 136, WebGPU adapter
+`apple / metal-3` (gpu-probe exit 0). One Apple GPU, busy machine (load
+9–37), so read the timings below as measurements, not a verdict.
+
+**Decision (Ross, issue #58).** The GPU ships as a setting, "Use GPU when
+possible", off by default, instead of being turned on for one view class at a
+time without the visitor knowing. Racing the GPU against the CPU, or splitting
+a view between them, was considered and dropped for a fixed cutoff.
+
+**What changed.**
+- The main thread decides per tile (`gpuSupport.js` `gpuCovers`): power 2,
+  standard coloring, 200 px, budget ≤ 100,000, pixel spacing below 2^-50 and
+  down to 2^-65.5 (z46–z60). Before, the G3 window started at 2^-37.5 (z33).
+  The new start is the wasm's own switch to perturbation, so grid-z45, the
+  2026-12-10 tax (+11%), stays on wasm.
+- The df32 kernel is gone (4–6× slower than wasm, 2026-11-15), and with it
+  `gpu-decompose` and `gpu-throughput`, which patched its source. All are in
+  git history.
+- The worker starts the GPU on the first tile that asks. `configureLane` and
+  the warmups at pool spawn are gone.
+- A GPU that won't start, is lost, or makes no progress for 15 s turns the
+  setting off; the tile layer re-requests each failed tile from wasm.
+
+**Job splitting.** One submit per tile could run past the ~2 s driver
+watchdog on a slow GPU. Work is now cut into jobs of at most 2^30 worst-case
+steps, two queued per tile.
+- 2^28 made the heaviest tiles 2–3× slower: a job waits for its slowest pixel
+  (~26 ms at 100k iterations), leaving the GPU idle.
+- At 2^24 without the queue limit, one worker's whole tile blocked the others
+  long enough to trip the watchdog falsely. Two queued jobs per tile fixed it.
+- gpu-dispatch, one submit → 2^30 jobs: z47-i100000 158 → 185 ms alone,
+  890 → 1072 ms with 7 at once; z48-i100000 96 → 150 and 660 → 755 ms;
+  cusp-z50 44 → 49 and 307 → 310 ms. A rerun on the final code read
+  186/1112, 148/816 and 49/360 ms.
+- Estimate, not a measurement: a job takes about 1 s on a GPU 13× slower.
+
+**End to end** (run-e2e, medians).
+
+| comparison | case | change |
+|---|---|---|
+| GPU on, vs main-dist:gpu (b3b0f9a), n = 3 | grid-z47-i50000 | 3912 → 4305 ms, +10.0% |
+| | grid-z48-i48000 | 2405 → 2499 ms, +3.9% |
+| | grid-z48-i20000 | 522 → 539 ms, +3.3% |
+| | grid-z48-i800 | 466 → 459 ms, −1.5% |
+| setting off, vs HEAD (6b6bf8e) | grid-z20, n = 24 | −2.1% (A/A copy of HEAD: −3.4%) |
+| | grid-z45, n = 10 | −0.5% |
+| | grid-z48-i800, n = 10 | −0.5% |
+
+- The +10% is the price of splitting; wasm took 48.3 s on that case on
+  2026-12-10. It is not re-measured here.
+- No cold case got slower by more than 8.6% (grid-z47, the same splitting
+  cost), so dropping the warmup shows no cost of its own.
+- With the setting off there is no measurable change. An earlier n = 10 run
+  read +4.8% on grid-z20; the n = 24 run with an A/A copy did not reproduce it.
+
+**Accuracy** (truth tier, z46–z60 holdouts of 40, `--reference auto`): seed
+2026-11-19 35/40, seed 2026-11-25 33/40. The JSON is byte-identical before and
+after this change, so splitting does not alter output. **The gate still
+fails**; the 12 failures are:
+- 11 fail only the sign axis and pass when it counts just |Δ| > 1e-3, the
+  sub-visible offsets of 2026-12-10;
+- hold-z47-611e8c7c also trips KS: a flat tile where every pixel is one f32
+  ulp (3e-8) off.
+
+The f64 wasm anchor passes the same gate on 8/40 and 5/40 of these views, with
+26.2%/22.2% of pixels exact against the GPU's 73.7%/69.1% and 5.7×/3.3× the
+flips (seeds in the order 2026-11-25, 2026-11-19). So the GPU is the more
+accurate renderer here.
+
+**hold-z48-75eb89aa**, open since 2026-12-10, looks like a chaotic view rather
+than a kernel bug: 55% of its GPU escape counts move, and which renderer
+passes depends on where the reference falls. At K = 0 the GPU passes (flip
+blob 20, budget 24) and the anchor fails (83); at K = 3 the GPU fails (42) and
+the anchor passes (4).
+
+No gate or budget changed in this entry; the next one settles the sign axis.
+
+**Failures checked on the built dist.** lane-check rendered 45/45 tiles with no
+page error for: GPU on (45 gpu), forced wasm, z45, z5, no adapter, and `shader`,
+`lost`, `start-hang`, `render-hang` (all 45 wasm) and `tile` (7 gpu, 38 wasm).
+Killing Chrome's real GPU process mid-render turned the setting off in about
+0.1 s and wasm finished the view; it stayed off after a reload, and turning it
+back on worked. That test found two bugs the injections had missed, both
+fixed: unhandled rejections from queued jobs, and a 7 s delay because the
+worker held the news until its wasm tile was done. verify-e2e 8/8, cargo test
+103 passed.
+
+smoke-live.mjs used to ignore its URL argument, and test the live site
+instead, whenever `--expect-lane` was absent and the URL came first. Fixed.
+
+**Not covered.** No slower GPU, Windows machine, phone or other vendor has run
+this; issue #58 asks for the slower-GPU test before release. Tiles over 200 px
+(supersampled, high-DPI) are ungated and stay on wasm.
+
+## 2026-12-29 — DIRECTIVE (Ross): the truth tier ignores imperceptible differences; floor measured at 1e-4 iteration, z46–z60 holdouts 398/400
+
+**Ross:** "we can ignore imperceivable differences." This settles the item held
+since 2026-12-10. truth.json gains `invisibleDelta`: an escaper within that
+many smoothed iterations of truth counts as equal to it before the tier judges
+the tile (`ignoreInvisible`, truth.mjs). It applies to every axis, not only
+the sign axis, because one-ulp offsets on a flat tile trip KS too
+(hold-z47-611e8c7c). Flips always count. Truth tier only: the anchor tier and
+every budget are unchanged, and the summary lines still print raw output.
+
+**The floor is 1e-4, not the 1e-3 proposed on 2026-12-10**, because 1e-3 can
+be seen. Every escaper of 53 cached truth tiles was shifted by the floor and
+recolored with the site's `recolor_tile`, palette window fitted to the tile
+(largest channel change, 0–255; all 23 palettes on a quarter of the tiles, two
+on the rest):
+
+| coloring | 1e-3 | 1e-4 |
+|---|---|---|
+| default | 5 | 1 |
+| 10 color cycles | 41 | 5 |
+| 100 color cycles | 238 | 44 |
+| histogram 100% | 255 | 76 |
+
+The extreme settings stretch nearly flat tiles, so no useful floor is invisible
+under all of them. That table moves every pixel by the whole floor. The
+differences the GPU really makes below 1e-4, on 200 holdout tiles with turbo:
+at most 1 level at default and at 10 cycles, 3 with histogram 100%, 5 at 100
+cycles.
+
+**Results at 1e-4** (z46–z60, 40 views a seed, gpu-check):
+
+| seed | `--far 0` | `--far 3` |
+|---|---|---|
+| 2026-11-19 | 40 | 39 |
+| 2026-11-25 | 39 | 40 |
+| 2026-11-30 | 40 | 40 |
+| 2026-12-10 | 40 | 40 |
+| 2026-12-29 (fresh) | 40 | 40 |
+
+- Raw, the `--far 0` column was 166/200. Fixed corpus at z46–z60: 13/13.
+- The wasm f64 anchor passes 41/200 at the same floor (28/200 raw).
+- Left failing, both marginal sign imbalances that pass at the other reference
+  position: hold-z48-5bf80650 (+17027/−18027, allowance 749; values reach 5804,
+  where one f32 step is 4.9e-4, above the floor) and hold-z48-9f5669a0
+  (+333/−185, allowance 91). The floor was not raised to clear them.
+
+**What the gate still catches.** The prototype without `split`, which has the
+2026-11-18 multiplier bias, is rejected on 5/40 views against 1/40 with it
+(seed 2026-11-25). Synthetic defects on 35 truth tiles, rejected at floor
+0 → 1e-4 → 1e-3: uniform shift 2e-4 31 → 31 → 0; shift 1e-3 35 → 35 → 25;
+scale by 1 + 1e-6 35 → 32 → 8; 10×10 fill 35 → 35 → 35. A uniform shift below
+1e-4 is no longer seen, by design.

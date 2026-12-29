@@ -5,7 +5,8 @@ import {
   MandelbrotResponse,
   RecolorResponse,
   TileRect,
-  WorkerRequest,
+  TaskThread,
+  TileRenderPayload,
 } from "./protocol";
 import { coloringOptions, supersamplingFactor } from "./config";
 import { drawTierOverlay } from "./tierOverlay";
@@ -137,6 +138,57 @@ class MandelbrotLayer extends L.GridLayer {
     };
   }
 
+  // Rounded because the resolved supersampling factor can be fractional (a
+  // devicePixelRatio of e.g. 1.25) and the canvas needs integer dimensions.
+  private scaledTileSize(): number {
+    return Math.round(
+      this.getTileSize().x * supersamplingFactor(this._map.config),
+    );
+  }
+
+  /** The render request for an on-screen tile, with the live settings. */
+  buildTilePayload(bounds: TileRect): TileRenderPayload {
+    const size = this.scaledTileSize();
+    return this._map.regionRenderer.buildPayload(
+      bounds,
+      size,
+      size,
+      true,
+      undefined,
+      undefined,
+      // Supersampled tiles draw the distance-estimate boundary at the
+      // layout-size tile's weight (issue #54).
+      size / this.getTileSize().x,
+    );
+  }
+
+  /** Renders a tile on the GPU if the settings ask for it, or else, and on
+   * any GPU failure, with wasm. */
+  private async renderTile(
+    workerTask: TaskThread,
+    payload: TileRenderPayload,
+  ): Promise<MandelbrotResponse> {
+    const gpu = this._map.gpuRequest(payload);
+    if (gpu) {
+      try {
+        return (await workerTask({
+          type: "calculate",
+          payload,
+          gpu,
+        })) as MandelbrotResponse;
+      } catch (error) {
+        console.warn("GPU tile failed, rendering with wasm:", error);
+        if (error instanceof Error && error.name === "GpuStoppedError") {
+          this._map.handleGpuStopped();
+        }
+      }
+    }
+    return (await workerTask({
+      type: "calculate",
+      payload,
+    })) as MandelbrotResponse;
+  }
+
   private generateTile(
     canvas: HTMLCanvasElement,
     tilePosition: L.Coords,
@@ -144,12 +196,7 @@ class MandelbrotLayer extends L.GridLayer {
   ) {
     const context = canvas.getContext("2d");
 
-    // Rounded because the resolved supersampling factor can be fractional
-    // (a devicePixelRatio of e.g. 1.25) and the canvas needs integer
-    // dimensions.
-    const scaledTileSize = Math.round(
-      this.getTileSize().x * supersamplingFactor(this._map.config),
-    );
+    const scaledTileSize = this.scaledTileSize();
 
     canvas.width = scaledTileSize;
     canvas.height = scaledTileSize;
@@ -165,21 +212,8 @@ class MandelbrotLayer extends L.GridLayer {
       // The render parameters are read here, when a worker picks the task
       // up, so remember which generation they belong to.
       const generation = this._map.renderGeneration;
-      const request: WorkerRequest = {
-        type: "calculate" as const,
-        payload: this._map.regionRenderer.buildPayload(
-          bounds,
-          scaledTileSize,
-          scaledTileSize,
-          true,
-          undefined,
-          undefined,
-          // Supersampled tiles draw the distance-estimate boundary at the
-          // layout-size tile's weight (issue #54).
-          scaledTileSize / this.getTileSize().x,
-        ),
-      };
-      const response = (await workerTask(request)) as MandelbrotResponse;
+      const payload = this.buildTilePayload(bounds);
+      const response = await this.renderTile(workerTask, payload);
 
       // A generation bump mid-flight means this tile's escape data describes
       // superseded render parameters: still paint it (its neighbors look the
@@ -205,7 +239,7 @@ class MandelbrotLayer extends L.GridLayer {
       // again mid-recolor, so the tile always lands painted with the live
       // settings.
       let image: Uint8Array = response.image;
-      let paintedColoring = JSON.stringify(request.payload.coloring);
+      let paintedColoring = JSON.stringify(payload.coloring);
       while (response.values) {
         const currentColoring = coloringOptions(
           this._map.config,
@@ -235,6 +269,7 @@ class MandelbrotLayer extends L.GridLayer {
       );
       context.putImageData(imageData, 0, 0);
       canvas.dataset.lane = response.lane;
+      this._map.updateGpuActive();
       // Diagnostics: tint the tile by the precision tier that rendered it
       // (issue #50). Drawn on top of the pixels; a later toggle repaints from
       // the cached escape values, so it never has to be "undrawn".

@@ -89,6 +89,10 @@ export type TileRenderPayload = {
 export type CalculateRequest = {
   type: "calculate";
   payload: TileRenderPayload;
+  // Set to render on the GPU instead of wasm (see MandelbrotMap.gpuRequest).
+  // The worker throws if that fails, and the caller falls back to wasm.
+  // `inject` is a test-only failure mode.
+  gpu?: { inject: string | null };
 };
 
 // A Julia thumbnail render (issue #12). Unlike a Mandelbrot tile the view is
@@ -172,18 +176,7 @@ export type WarmupDeepRequest = { type: "warmupDeep" };
 // Sent once per worker at pool spawn when the view is already at float-exp
 // depth (power 2, effective zoom >= FLOAT_EXP_THRESHOLD).
 export type WarmupFloatExpRequest = { type: "warmupFloatExp" };
-// Switches the worker's WebGPU lane (bench/LOG.md 2026-11-12, backlog G2)
-// on or off; returns the lane the worker ended up on ("wasm" when no usable
-// GPU exists). Sent at pool spawn only by the localhost-only forced-lane
-// switch (renderLane.ts) until the lane covers views in production.
-// `inject` is a test-only GPU failure mode (see gpu.js createGpuLane).
-export type RenderLane = "wasm" | "gpu";
-export type ConfigureLaneRequest = {
-  type: "configureLane";
-  payload: { lane: RenderLane; inject: string | null };
-};
 export type WorkerRequest =
-  | ConfigureLaneRequest
   | CalculateRequest
   | JuliaRequest
   | DistanceEstimateRequest
@@ -209,10 +202,10 @@ export type MandelbrotResponse = {
   // (see tierOverlay.ts / the Rust `RenderTier` enum). Drives the diagnostics
   // overlay (issue #50).
   tier: number;
-  // Which lane rendered the tile: the GPU lane or wasm. Exposed on the tile
-  // canvas as data-lane, so tests and the live smoke test can tell them
+  // Which renderer drew the tile. Exposed on the tile canvas as data-lane,
+  // which drives the GPU setting's "Active" label and lets tests tell the two
   // apart.
-  lane: RenderLane;
+  lane: "wasm" | "gpu";
 };
 export type OptimiseResponse = ArrayBuffer;
 export type RecolorResponse = Uint8Array;
@@ -232,7 +225,6 @@ export type NucleusResponse = {
 } | null;
 export type WorkerResponse =
   | MandelbrotResponse
-  | RenderLane
   | DistanceEstimateResponse
   | PeriodResponse
   | NucleusResponse

@@ -4,7 +4,12 @@
     "2026-11-18). At pixel spacing <= 2^crossoverSpacingLog2, GPU tiles are",
     "judged against BigInt truth for every pixel (src/truth.mjs) instead of",
     "the pinned f64-direct anchor, by the same statistical tier with the same",
-    "budgets (anchor.json statisticalBudgets): only the reference changes.",
+    "budgets (anchor.json statisticalBudgets), with truth as the reference.",
+    "invisibleDelta (Ross, 2026-12-29): an escaper within this many smoothed",
+    "iterations of truth counts as equal to it on every axis, because the",
+    "difference cannot be seen: measured, it moves the default colors by at",
+    "most 1 level in 255 (0.001 moved them by up to 5, LOG 2026-12-29).",
+    "Truth tier only; the anchor tier judges every difference.",
     "crossoverSpacingLog2 = -37.5 was measured 2026-11-18 (two holdouts and",
     "the fixed corpus): through 2^-37 (z32 at 200 px tiles) the anchor is",
     "closer to truth than the G3 kernel on every view; from 2^-38 (z33) it",
@@ -20,5 +25,6 @@
   ],
   "seed": "truth-2026-11-18",
   "crossoverSpacingLog2": -37.5,
+  "invisibleDelta": 0.0001,
   "extraBudgets": null
 }

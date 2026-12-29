@@ -13,8 +13,7 @@
 //
 // By default only cases the lane covers (gpuCovers) are judged; the rest are
 // listed as skipped. --force renders every exponent-2 case regardless of the
-// precision cutoff, which is how the cutoff itself is measured: the deepest
-// passing zoom bounds where the lane may be turned on.
+// coverage limits, which is how a limit is measured before it moves.
 //
 // --holdout N replaces the corpus with a fresh sample of N real views from
 // the events export (events_rows.csv at the repo root) that the lane covers
@@ -34,7 +33,8 @@
 // (default) is the statistical tier vs the pinned anchor. `truth` is the
 // truth tier: BigInt truth (src/truth.mjs) for every pixel of the tile, and
 // the same statistical tier and budgets with truth as the reference, plus
-// truth.json's extraBudgets when set. --samples N judges a uniform sample
+// truth.json's extraBudgets when set, ignoring differences up to its
+// invisibleDelta, which nobody can see. --samples N judges a uniform sample
 // of N pixels instead (escapers and interior alike), on the tier's
 // non-spatial axes only (flip and sign balance, central-quantile drift);
 // that mode is weaker and for exploration, not for gate runs. The anchor's
@@ -66,6 +66,7 @@ import { readVariantMeta, startSession } from "./session.mjs";
 import {
   compareToTruth,
   formatTruthStats,
+  ignoreInvisible,
   judgeTruth,
   sampleTruth,
 } from "./truth.mjs";
@@ -354,13 +355,19 @@ async function main() {
           new Float32Array(buf.buffer, buf.byteOffset, buf.length / 4);
         const gpuStats = compareToTruth(f32(first), truthRows);
         const anchorStats = compareToTruth(f32(anchorValues), truthRows);
+        // The summary lines report the raw output; the verdicts ignore
+        // differences too small to see.
+        const visible = (buf) =>
+          ignoreInvisible(f32(buf), truthRows, truthConfig.invisibleDelta);
+        const gpuJudged = visible(first);
+        const anchorJudged = visible(anchorValues);
         const verdict = judgeTruth(
-          gpuStats,
+          compareToTruth(gpuJudged, truthRows),
           anchor.statisticalBudgets,
           truthConfig.extraBudgets,
         );
         const anchorVerdict = judgeTruth(
-          anchorStats,
+          compareToTruth(anchorJudged, truthRows),
           anchor.statisticalBudgets,
           truthConfig.extraBudgets,
         );
@@ -374,13 +381,13 @@ async function main() {
           const truthBuf = Buffer.from(truthValues.buffer);
           fullGpu = diffValuesStatistical(
             truthBuf,
-            first,
+            Buffer.from(gpuJudged.buffer),
             payload.imageWidth,
             anchor.statisticalBudgets,
           );
           fullAnchor = diffValuesStatistical(
             truthBuf,
-            anchorValues,
+            Buffer.from(anchorJudged.buffer),
             payload.imageWidth,
             anchor.statisticalBudgets,
           );
@@ -406,11 +413,12 @@ async function main() {
           `    ${formatTruthStats("anchor", anchorStats, fullAnchor ? null : anchorVerdict)}`,
         );
         if (fullGpu) {
+          const judgedAgainst = `truth within ${truthConfig.invisibleDelta} iterations`;
           console.log(
-            `    ${formatStatisticalResult("gpu    vs truth", fullGpu, "truth")}`,
+            `    ${formatStatisticalResult("gpu    vs truth", fullGpu, judgedAgainst)}`,
           );
           console.log(
-            `    ${formatStatisticalResult("anchor vs truth", fullAnchor, "truth")}`,
+            `    ${formatStatisticalResult("anchor vs truth", fullAnchor, judgedAgainst)}`,
           );
         }
         results.push({

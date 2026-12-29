@@ -22,7 +22,7 @@
 // A variant may carry a forced render lane: `gpu-dist:gpu` loads every case
 // with `&lane=gpu` (GPU lane wherever it covers a tile), `gpu-dist:wasm`
 // with `&lane=wasm` (all wasm). The client honors the switch only on
-// localhost (client/js/renderLane.ts). Each variant entry still gets its own
+// localhost (client/js/state/gpuPreference.ts). Each variant entry still gets its own
 // origin, so `x:gpu` and `x:wasm` share no caches.
 //
 // GPU check: before timing, the gpu-probe (src/gpu-probe.mjs) runs inside

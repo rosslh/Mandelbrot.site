@@ -87,8 +87,8 @@ work may keep shipping to `main`, as long as the deployed site always works well
 buggy. So the GPU-lane changes the lane's design already needs are exempt from the output and
 browser-coverage bullets above:
 
-- landing lane code;
-- turning the lane on for a class of views, or widening which views or browsers it covers;
+- changing the GPU code behind the setting;
+- widening which views or browsers the setting covers, where the GPU also wins end to end;
 - moving a measured precision cutoff;
 - GPU output that passes the statistical tier against the pinned anchor, or, past the
   anchor/truth crossover, the truth tier against sampled BigInt truth (Ross, 2026-11-17: see
@@ -97,16 +97,17 @@ browser-coverage bullets above:
 Each one ships in routine mode like any other winner, provided it passes the "GPU ship gates"
 in step 4 and the two-lane deploy check in step 6. Still held:
 
-- a tax;
+- turning the GPU on by default, on phones, or for exports and animations, and racing or
+  splitting tiles between GPU and CPU (it is an opt-in setting: Ross, issue #58);
+- a tax, which includes any slowdown with the setting off;
 - a new dependency, `@webgpu/types` included;
 - any change to the anchor, its pin or the statistical budgets;
 - any change to the wasm fallback lane's output;
 - a GPU API other than WebGPU, or removing the wasm fallback for any browser;
 - anything the "Held for Ross" list covers that is not GPU-lane work.
 
-Ship the lane in small steps. Lane code can land on `main` turned off (covering no views), and
-each later ship turns it on for one more class of views. Each step is then easy to verify, and
-easy to revert on its own.
+Ship in small steps: widen the setting's coverage by one class of views at a time, so each step
+is easy to verify and to revert on its own. Update the setting's tooltip when its limits move.
 
 ## 0. Put held items to Ross (manual mode only)
 
@@ -267,12 +268,12 @@ ships, because users will not file a bug for a blank or wrong tile, they just le
 
 - `gpu-probe.mjs` exits 0, and the verdict and gates ran on that hardware adapter;
 - both lanes pass on the built dist: `npm run verify-e2e`, the correctness gates and the
-  smoke test (step 6) run once with the GPU lane and once forced to wasm (G1's forced-lane
-  switch). Also run once with Chrome `--disable-gpu` (no adapter), which proves feature
+  smoke test (step 6) run once with the GPU setting on and once with it off (`?lane=gpu|wasm`
+  on localhost). Also run once with Chrome `--disable-gpu` (no adapter), which proves feature
   detection falls back cleanly;
-- the per-tile fallback works: with a GPU failure injected (a device lost or an invalid
-  shader in a test build), every tile still renders through wasm, with no page error and no
-  missing tile;
+- the fallback works: under each injected failure (`lane-check --gpu-fail` with every mode it
+  lists), every tile still renders, with no page error. When the GPU itself stops, rather than
+  one tile failing, the setting must also turn off;
 - GPU output for every view class the change turns on passes the statistical tier against
   the pinned anchor (shallower than the anchor/truth crossover) or the truth tier (past it),
   on the fixed corpus and the holdout;
@@ -316,11 +317,11 @@ LOG-only push, so check after each one:
 3. Confirm every `.wasm` file the new service worker lists returns 200, then run the smoke test
    again.
 
-Once the WebGPU lane exists on `main`, every smoke test in these steps runs twice: as is (this
-machine's hardware WebGPU adapter) and with `--no-gpu` (no adapter, wasm fallback). Both must
-pass. Once a ship turns the lane on for some views, also load one of those views on the live
-site and confirm its tiles actually came from the GPU lane. G1 has to give the lane an
-observable marker for this; extend smoke-live.mjs to check it.
+Every smoke test in these steps runs three times, and all must pass: as is (the GPU setting is
+off by default), with `--no-gpu` (no adapter), and with `--use-gpu --expect-lane gpu` on a
+covered view, which confirms the deployed GPU renderer is drawing tiles:
+`'https://mandelbrot.site/?re=-1.7723767931915395&im=0.00439357468238466&z=47&i=800'`. That last
+run fails on a deploy from before 2026-12-29, which had no such setting.
 
 Revert only on evidence that this push broke the site: a smoke test (either lane) passed before
 the push and fails after it, on a ship. Then revert the commit on `main` and push the revert. That is in

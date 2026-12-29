@@ -1,12 +1,15 @@
-// Lane check for the WebGPU lane (backlog G1/G2): loads a built dist with the
-// localhost-only forced-lane switch and reports which lane rendered each
+// Lane check for the GPU renderer: loads a built dist with the localhost-only
+// override of the GPU setting (?lane, client/js/state/gpuPreference.ts) and
+// reports which lane rendered each
 // visible tile (the tile canvas's data-lane marker), plus page errors.
 // Used by the GPU ship gates: GPU-on, forced-wasm, no-adapter and injected-
 // failure runs must all render every tile with no page error.
 //
 // Usage: node src/lane-check.mjs <dist-variant> [--lane gpu|wasm]
-//          [--gpu-fail shader|lost|tile] [--no-gpu] [--z 5] [--re -0.75]
-//          [--im 0] [--i 500] [--expect gpu|wasm|mixed]
+//          [--gpu-fail shader|start-hang|lost|render-hang|tile] [--no-gpu]
+//          [--z 5] [--re -0.75] [--im 0] [--i 500] [--expect gpu|wasm|mixed]
+// The GPU draws only z46-z60, so pass a deep --z to exercise it; the default
+// view must come out all wasm. The two hang modes wait out a 15 s timeout.
 // Exits 1 when a tile is missing, a page error fired, or --expect fails.
 
 import { join, resolve, dirname } from "node:path";

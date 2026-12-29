@@ -203,6 +203,10 @@ export function commitCheckboxSetting(
     }
     return;
   }
+  if (spec.key === "useGpu") {
+    map.applyGpuSettingChange();
+    return;
+  }
   if (spec.key === "showTierOverlay") {
     // Cosmetic overlay on already-rendered tiles: draw or clear it on the
     // on-screen tiles instead of re-rendering (effect "none").
@@ -275,21 +279,29 @@ export function isAtInitialView(map: MandelbrotMap): boolean {
 export const RESET_SPECS: ResetSpec[] = [
   {
     buttonId: "resetRender",
-    configKeys: ["maxIterations", "power", "supersampling", "showTierOverlay"],
-    specialHandling: (map) => {
-      resetPaletteCeilingToMaxIterations(map, map.config.maxIterations);
-    },
+    configKeys: [
+      "maxIterations",
+      "power",
+      "supersampling",
+      "useGpu",
+      "showTierOverlay",
+    ],
     apply: (map, changedKeys) => {
-      // The tier overlay is cosmetic, so a reset that only toggles it off
-      // repaints in place; anything else re-renders.
       const needsRerender = changedKeys.some(
-        (key) => key !== "showTierOverlay",
+        (key) => settingSpec(key).effect === "rerender",
       );
       if (needsRerender) {
+        resetPaletteCeilingToMaxIterations(map, map.config.maxIterations);
         // Resetting the power renders a different fractal, so it returns to
         // that fractal's home view, as changing the power does.
         map.refresh(changedKeys.includes("power"));
-      } else {
+        return;
+      }
+      // The rest apply themselves as cheaply as toggling them does.
+      if (changedKeys.includes("useGpu")) {
+        map.applyGpuSettingChange();
+      }
+      if (changedKeys.includes("showTierOverlay")) {
         map.applyTierOverlayToggle();
       }
     },

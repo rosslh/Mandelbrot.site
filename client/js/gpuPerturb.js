@@ -1,10 +1,10 @@
 /* global GPUBufferUsage, GPUMapMode, GPUShaderStage */
-// WebGPU perturbation kernel (backlog G3), the deep half of the GPU lane in
-// gpu.js. Ported from the bench prototype bench/page/gpu-perturb.js with the
-// options its verdicts were taken on (bench/LOG.md 2026-11-16..18): plain-f32
-// pixel deltas around a reference orbit at each tile's centre, the `split`
-// multiplier step, branchless Brent periodicity in the ring waves, and the
-// shallow Mariani-Silver block tree (20 px rings, then one leaf wave).
+// WebGPU perturbation kernel (backlog G3): renders deep tiles for gpu.js.
+// Ported from the bench prototype bench/page/gpu-perturb.js with the options
+// its verdicts were taken on (bench/LOG.md 2026-11-16..18): plain-f32 pixel
+// deltas around a reference orbit, the `split` multiplier step, branchless
+// Brent periodicity in the ring waves, and the shallow Mariani-Silver block
+// tree (20 px rings, then one leaf wave).
 //
 // It follows perturbation.rs's perturbed_escape_iterations_f64: the reference
 // orbit Z_n at the reference (BigInt fixed point here, rounded to f32 hi + lo
@@ -14,27 +14,29 @@
 // counted, so counts match the direct renderer's. Smoothing is done on the
 // CPU in f64.
 //
-// Output is judged by the truth tier against sampled BigInt truth (Ross,
-// 2026-11-17), so coverage starts at the measured anchor/truth crossover
-// (pixel spacing 2^-37.5, bench/truth.json) and ends at zoom 60 at 200 px,
-// the deepest fixed-corpus views the gate has passed (2026-11-18); f32 deltas
-// also run out of exponent range far below it. The lane is not on for any
-// view yet: see bench/LOG.md for what must hold before it is.
+// The output can never match wasm byte for byte, so it is judged against
+// BigInt truth (Ross, 2026-11-17). Which tiles it renders is decided in
+// gpuSupport.js.
 
 const TILE_SPACE_SCALE = 200 / 128;
 const ESCAPE_RADIUS = 3;
 const MAX_ORBIT_LENGTH = 1 << 20;
 
-// Pixel-spacing window the kernel covers (see the header). The coarse end is
-// truth.json's crossoverSpacingLog2; the fine end is spacing at zoom 60 on
-// 200 px tiles (2^-65) with half a step of margin.
-export const PERTURB_MAX_PIXEL_SPACING = 2 ** -37.5;
-export const PERTURB_MIN_PIXEL_SPACING = 2 ** -65.5;
+// Precision tier reported to the diagnostics overlay: the one the wasm uses
+// for the same tiles (RenderTier::Perturbation).
+const TIER = 1;
 
-// wasm's direct/perturbation switch (perturbation.rs MIN_DIRECT_PIXEL_SPACING),
-// used only to report the same precision tier the wasm would have, for the
-// diagnostics overlay.
-const MIN_DIRECT_PIXEL_SPACING = 2 ** -50;
+// Most worst-case steps (pixels x budget) one GPU job may hold. Operating
+// systems reset a GPU whose job runs too long (2 s on Windows), and one long
+// job also blocks the page from drawing. An M1 Pro runs about 14G steps/s, so
+// this is under 0.1 s there and about a second on a GPU 13 times slower.
+// Smaller jobs waste a fast GPU, because each one waits for its slowest pixel:
+// 2^28 made the heaviest tiles take two to three times as long.
+const MAX_JOB_STEPS = 2 ** 30;
+// Jobs one tile may have queued: enough to keep the GPU busy, few enough that
+// the workers' tiles take turns on it and a terminated worker stops soon.
+const MAX_QUEUED_JOBS = 2;
+const WORKGROUP_SIZE = 64;
 
 const BLOCK = 20;
 const NONE = 0xffffffff;
@@ -149,7 +151,7 @@ fn isActive(rect: u32) -> bool {
 
 // One wave: this level's scheduled pixels (ring, or every remaining pixel of a
 // leaf) for rects whose parent split.
-@compute @workgroup_size(64)
+@compute @workgroup_size(${WORKGROUP_SIZE})
 fn ring(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= level.taskCount) { return; }
   let task = tasks[level.taskStart + id.x];
@@ -163,7 +165,7 @@ fn interiorAt(x: u32, y: u32) -> bool { return out[3u * (y * params.width + x)] 
 
 // After a wave: a rect whose whole ring is at the budget fills (its inside
 // stays 0 = interior); any other active rect splits.
-@compute @workgroup_size(64)
+@compute @workgroup_size(${WORKGROUP_SIZE})
 fn classify(@builtin(global_invocation_id) id: vec3<u32>) {
   if (id.x >= level.rectCount) { return; }
   let r = level.rectStart + id.x;
@@ -298,16 +300,6 @@ function tileCoordinateOffset(coordinate, tileZoom) {
   return coordinate * TILE_SPACE_SCALE * 2 ** -(tileZoom - 2) - 4;
 }
 
-// Whether a request's pixel spacing is in the kernel's window. The caller
-// (gpu.js gpuCovers) checks exponent, coloring method and work caps.
-export function perturbCoversSpacing(spacing) {
-  return (
-    spacing <= PERTURB_MAX_PIXEL_SPACING && spacing >= PERTURB_MIN_PIXEL_SPACING
-  );
-}
-
-// Creates the kernel's pipelines on an existing device. Resolves to
-// { renderValues(payload, spacing) -> { values, minIter, maxIter, tier } }.
 // Where the reference orbit sits. referenceBlock 0 puts it at the view
 // origin, which stays put while the user pans and zooms (MandelbrotMap.ts
 // re-centres it only at a Leaflet zoom rebase), so a tile K tiles away keeps
@@ -356,9 +348,12 @@ function fixedOffset(coordinate, tileZoom, zoomOffset, bits) {
   return ((twice * 25n) << BigInt(unitShift)) - (4n << BigInt(offsetShift));
 }
 
+// Creates the kernel's pipelines on an existing device. Resolves to
+// { renderValues(payload, onProgress) -> { values, minIter, maxIter, tier } }.
+// `breakShader` makes the WGSL invalid, to test the failure path.
 export async function createPerturbKernel(
   device,
-  { referenceBlock = DEFAULT_REFERENCE_BLOCK } = {},
+  { referenceBlock = DEFAULT_REFERENCE_BLOCK, breakShader = false } = {},
 ) {
   if (!Number.isInteger(referenceBlock) || referenceBlock < 0) {
     throw new Error(`referenceBlock must be a non-negative integer`);
@@ -400,7 +395,7 @@ export async function createPerturbKernel(
 
   device.pushErrorScope("validation");
   const ringModule = device.createShaderModule({
-    code: shader(true),
+    code: breakShader ? "this is not wgsl" : shader(true),
   });
   const leafModule = device.createShaderModule({
     code: shader(false),
@@ -435,7 +430,17 @@ export async function createPerturbKernel(
     usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
   });
 
-  // Block trees per tile shape, with their level uniforms and state buffer.
+  // The slice of the block tree the next job covers; rewritten per job.
+  const levelBuffer = device.createBuffer({
+    size: 16,
+    usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+  });
+  const levelBindGroup = device.createBindGroup({
+    layout: layout1,
+    entries: [{ binding: 0, resource: { buffer: levelBuffer } }],
+  });
+
+  // Block trees per tile shape, with their state buffer.
   // Few shapes occur (tile size x supersampling); the cap bounds what odd
   // shapes (image exports) can pin.
   const trees = new Map();
@@ -461,19 +466,6 @@ export async function createPerturbKernel(
       device.queue.writeBuffer(buffer, 0, array);
       return buffer;
     };
-    const levels = tree.levels.map((l) => {
-      const buffer = upload(
-        new Uint32Array([l.taskStart, l.taskCount, l.rectStart, l.rectCount]),
-        GPUBufferUsage.UNIFORM,
-      );
-      return {
-        ...l,
-        bindGroup: device.createBindGroup({
-          layout: layout1,
-          entries: [{ binding: 0, resource: { buffer } }],
-        }),
-      };
-    });
     const state = device.createBuffer({
       size: Math.max(16, tree.parents.length * 4),
       usage: GPUBufferUsage.STORAGE,
@@ -484,7 +476,7 @@ export async function createPerturbKernel(
       rects: upload(tree.rects, GPUBufferUsage.STORAGE),
       parents: upload(tree.parents, GPUBufferUsage.STORAGE),
       state,
-      levels,
+      levels: tree.levels,
       buffers,
     };
     trees.set(key, entry);
@@ -618,7 +610,59 @@ export async function createPerturbKernel(
     axisCapacity = axisLength;
   };
 
-  const renderValues = async (payload, spacing) => {
+  // Runs a tile's GPU work as a series of jobs of at most MAX_JOB_STEPS:
+  // each wave of the block tree in slices, a wave's classify pass with its
+  // last slice, and the readback copy with the very last one. Queue order
+  // guarantees each job sees the level written just before it.
+  const runJobs = async (tree, bindGroup, maxIterations, bytes, onProgress) => {
+    const queued = [];
+    const maxTasks =
+      Math.max(1, Math.floor(MAX_JOB_STEPS / maxIterations / WORKGROUP_SIZE)) *
+      WORKGROUP_SIZE;
+    for (const [k, level] of tree.levels.entries()) {
+      const isLeaf = k + 1 === tree.levels.length;
+      for (let done = 0; done < level.taskCount; done += maxTasks) {
+        const tasks = Math.min(maxTasks, level.taskCount - done);
+        const isLastSlice = done + tasks === level.taskCount;
+        device.queue.writeBuffer(
+          levelBuffer,
+          0,
+          new Uint32Array([
+            level.taskStart + done,
+            tasks,
+            level.rectStart,
+            level.rectCount,
+          ]),
+        );
+        const encoder = device.createCommandEncoder();
+        if (k === 0 && done === 0) encoder.clearBuffer(outBuffer, 0, bytes);
+        const pass = encoder.beginComputePass();
+        pass.setBindGroup(0, bindGroup);
+        pass.setBindGroup(1, levelBindGroup);
+        pass.setPipeline(isLeaf ? leafPipeline : ringPipeline);
+        pass.dispatchWorkgroups(Math.ceil(tasks / WORKGROUP_SIZE));
+        if (isLastSlice && !isLeaf) {
+          pass.setPipeline(classifyPipeline);
+          pass.dispatchWorkgroups(Math.ceil(level.rectCount / WORKGROUP_SIZE));
+        }
+        pass.end();
+        if (isLastSlice && isLeaf) {
+          encoder.copyBufferToBuffer(outBuffer, 0, readback, 0, bytes);
+        }
+        device.queue.submit([encoder.finish()]);
+        const finished = device.queue.onSubmittedWorkDone();
+        // A crash rejects every queued job, awaited or not.
+        finished.catch(() => {});
+        queued.push(finished);
+        if (queued.length >= MAX_QUEUED_JOBS && !(isLastSlice && isLeaf)) {
+          await queued.shift();
+          onProgress();
+        }
+      }
+    }
+  };
+
+  const renderValues = async (payload, onProgress = () => {}) => {
     const {
       bounds,
       zoomOffset,
@@ -675,23 +719,7 @@ export async function createPerturbKernel(
         { binding: 8, resource: { buffer: reference.marginBuffer } },
       ],
     });
-    const encoder = device.createCommandEncoder();
-    encoder.clearBuffer(outBuffer, 0, pixels * 12);
-    const pass = encoder.beginComputePass();
-    pass.setBindGroup(0, bindGroup);
-    tree.levels.forEach((l, k) => {
-      const isLeaf = k + 1 === tree.levels.length;
-      pass.setBindGroup(1, l.bindGroup);
-      pass.setPipeline(isLeaf ? leafPipeline : ringPipeline);
-      pass.dispatchWorkgroups(Math.ceil(l.taskCount / 64));
-      if (!isLeaf) {
-        pass.setPipeline(classifyPipeline);
-        pass.dispatchWorkgroups(Math.ceil(l.rectCount / 64));
-      }
-    });
-    pass.end();
-    encoder.copyBufferToBuffer(outBuffer, 0, readback, 0, pixels * 12);
-    device.queue.submit([encoder.finish()]);
+    await runJobs(tree, bindGroup, maxIterations, pixels * 12, onProgress);
     const submitError = device.popErrorScope().catch(() => null);
 
     await readback.mapAsync(GPUMapMode.READ, 0, pixels * 12);
@@ -731,7 +759,7 @@ export async function createPerturbKernel(
       values,
       minIter: escaped ? minIter : null,
       maxIter: escaped ? maxIter : null,
-      tier: spacing < MIN_DIRECT_PIXEL_SPACING ? 1 : 0,
+      tier: TIER,
     };
   };
 

@@ -12,6 +12,7 @@ import {
   resetSpec,
   settingSpec,
 } from "../../state/settingsController";
+import { isGpuAvailable } from "../../state/gpuPreference";
 import { tierLegendEntries } from "../../tierOverlay";
 import { useApp } from "../AppContext";
 import { SettingCheckbox, SettingNumberInput } from "../inputs";
@@ -108,6 +109,43 @@ function SupersamplingSelect(): JSX.Element {
   );
 }
 
+/** The GPU preference, with what the GPU is doing about it: "Active" while it
+ * draws the current view, or why the setting turned itself off. */
+function GpuSetting(): JSX.Element | null {
+  const { map } = useApp();
+  const [available, setAvailable] = useState(false);
+
+  useEffect(() => {
+    void isGpuAvailable().then(setAvailable);
+  }, []);
+
+  if (!available) {
+    return null;
+  }
+
+  const active = map.store.signals.useGpu.value && map.gpuActiveSignal.value;
+
+  return (
+    <div class="mobile-hidden">
+      <div class="checkbox-wrapper">
+        <SettingCheckbox spec={settingSpec<CheckboxSpec>("useGpu")} />
+        <label
+          for="useGpu"
+          title="Speeds up deep zooms, from 8.8e12 magnification. Needs power 2 and 1× supersampling. Everything else uses the CPU."
+        >
+          Use GPU when possible
+        </label>
+        {active && <span class="secondary">Active</span>}
+      </div>
+      {map.gpuStoppedSignal.value && (
+        <div class="secondary" role="alert">
+          GPU stopped responding
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The precision-tier legend, shown only while the tier overlay is enabled,
  * so the tinted borders/badges on the tiles have a key. */
 function TierLegend(): JSX.Element {
@@ -190,6 +228,7 @@ export function RenderSettingsPanel(): JSX.Element {
         </label>
         <SupersamplingSelect />
       </div>
+      <GpuSetting />
       {showTierOverlayControl && (
         <div class="checkbox-wrapper mobile-hidden">
           <SettingCheckbox
