@@ -56,6 +56,9 @@
     <link rel="manifest" href="site.webmanifest" />
 
     <meta name="author" content="Ross Hill" />
+    <% if (noindex) { %>
+    <meta name="robots" content="noindex, nofollow" />
+    <% } %>
     <meta
       name="viewport"
       content="width=device-width,minimum-scale=1,viewport-fit=cover"
@@ -66,86 +69,73 @@
 
   <body class="blog-post">
     <nav>
+      <h2 class="site-name">Mandelbrot.site</h2>
+      <a class="nav-item" href="/">← Back to Fractal Viewer</a>
+      <h3 class="nav-section">Topics</h3>
       <ul>
         <li>
-          <h2 class="site-name">Mandelbrot.site</h2>
+          <a
+            class="nav-item <%= howMandelbrotSiteWasBuiltClass %>"
+            href="/how-mandelbrot-site-was-built"
+            >How Mandelbrot.site Was Built</a
+          >
         </li>
         <li>
-          <a href="/">← Back to Fractal Viewer</a>
-        </li>
-        <li class="topics">
-          <strong>Topics</strong>
-          <ul>
-            <li>
-              <a
-                href="/how-mandelbrot-site-was-built"
-                class="<%= howMandelbrotSiteWasBuiltClass %>"
-              >
-                How Mandelbrot.site Was Built
-              </a>
-            </li>
-            <li>
-              <a
-                href="/what-is-mandelbrot-set"
-                class="<%= whatIsMandelbrotSetClass %>"
-              >
-                What Is the Mandelbrot Set?
-              </a>
-            </li>
-            <li>
-              <a
-                href="/history-of-mandelbrot-set"
-                class="<%= historyOfMandelbrotSetClass %>"
-              >
-                History of the Mandelbrot Set
-              </a>
-            </li>
-            <li>
-              <a
-                href="/who-was-benoit-mandelbrot"
-                class="<%= whoWasBenoitMandelbrotClass %>"
-              >
-                Who Was Benoit Mandelbrot?
-              </a>
-            </li>
-            <li>
-              <a
-                href="/why-mandelbrot-set-important"
-                class="<%= whyMandelbrotSetImportantClass %>"
-              >
-                Why the Mandelbrot Set Is Important
-              </a>
-            </li>
-          </ul>
-        </li>
-        <li class="github">
           <a
-            class="github-button geo-github-button"
-            href="https://github.com/rosslh/mandelbrot.site"
-            data-color-scheme="no-preference: light; light: light; dark: light;"
-            data-icon="octicon-star"
-            data-size="large"
-            data-show-count="true"
-            aria-label="Star rosslh/mandelbrot.site on GitHub"
-            hidden
+            class="nav-item <%= whatIsMandelbrotSetClass %>"
+            href="/what-is-mandelbrot-set"
+            >What Is the Mandelbrot Set?</a
           >
-            Star on GitHub
-          </a>
+        </li>
+        <li>
           <a
-            class="canadian-hosting-badge"
-            href="https://mapledeploy.ca/?utm_source=badge&utm_medium=referral&utm_campaign=server-f1b4d852&utm_content=html-dark-large"
-            target="_blank"
-            rel="noopener"
-            hidden
+            class="nav-item <%= historyOfMandelbrotSetClass %>"
+            href="/history-of-mandelbrot-set"
+            >History of the Mandelbrot Set</a
           >
-            <img
-              data-src="https://mapledeploy.ca/api/badge?theme=dark&size=large"
-              data-srcset="https://mapledeploy.ca/api/badge?theme=dark&size=large&scale=2 2x"
-              alt="Hosted in Canada with MapleDeploy"
-            />
-          </a>
+        </li>
+        <li>
+          <a
+            class="nav-item <%= whoWasBenoitMandelbrotClass %>"
+            href="/who-was-benoit-mandelbrot"
+            >Who Was Benoit Mandelbrot?</a
+          >
+        </li>
+        <li>
+          <a
+            class="nav-item <%= whyMandelbrotSetImportantClass %>"
+            href="/why-mandelbrot-set-important"
+            >Why the Mandelbrot Set Is Important</a
+          >
         </li>
       </ul>
+      <div class="nav-badges">
+        <a
+          class="github-button geo-github-button"
+          href="https://github.com/rosslh/mandelbrot.site"
+          data-color-scheme="no-preference: light; light: light; dark: light;"
+          data-icon="octicon-star"
+          data-size="large"
+          data-show-count="true"
+          aria-label="Star rosslh/mandelbrot.site on GitHub"
+          hidden
+        >
+          Star on GitHub
+        </a>
+        <a
+          class="canadian-hosting-badge"
+          href="https://mapledeploy.ca/?utm_source=badge&utm_medium=referral&utm_campaign=server-f1b4d852&utm_content=html-dark-large"
+          target="_blank"
+          rel="noopener"
+          hidden
+        >
+          <img
+            data-src="https://mapledeploy.ca/api/badge?theme=dark&size=large"
+            data-srcset="https://mapledeploy.ca/api/badge?theme=dark&size=large&scale=2 2x"
+            alt="Hosted in Canada with MapleDeploy"
+          />
+        </a>
+      </div>
     </nav>
     <main>
       <div class="blog-content">

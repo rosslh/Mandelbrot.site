@@ -1,9 +1,19 @@
 import { saveAs } from "file-saver";
 import type MandelbrotMap from "./MandelbrotMap";
 import { fittedCdfForRender, fittedRangeForRender } from "./TileCache";
-import { AnimationSpec, buildFrameRects, frameCount } from "./animationFrames";
+import {
+  AnimationSpec,
+  buildFrameRects,
+  frameCount,
+  FULL_SET_EFFECTIVE_ZOOM,
+} from "./animationFrames";
 import { coloringOptions, MandelbrotConfig } from "./config";
 import type { TileRect } from "./protocol";
+import {
+  buildSteadyMapping,
+  steadyFrameColoring,
+  SteadyMapping,
+} from "./steadyColors";
 
 // Candidate container/codec strings in preference order. Safari records H.264
 // MP4 natively; Chrome and Firefox fall back to WebM (VP9, then VP8). The
@@ -27,6 +37,13 @@ const VIDEO_BITS_PER_SECOND = 16_000_000;
 // far enough apart that per-frame percentile-clip jitter averages out, yet
 // dense enough to track the genuine growth of the iteration range with depth.
 const FRAMES_PER_PALETTE_ANCHOR = 12;
+
+// The steady mapping is measured before any frame is colored, on small
+// renders sampled across the zoom: dense enough that consecutive samples
+// overlap heavily, small enough that a whole sweep of them costs about as
+// much as a few full-size frames.
+const STEADY_SAMPLES_PER_ZOOM_LEVEL = 4;
+const STEADY_SAMPLE_LONG_SIDE = 256;
 
 /** A palette's escaped-iteration window; structurally the same as TileCache's
  * internal detected range. */
@@ -123,6 +140,7 @@ class ZoomAnimator {
     // settle, navigation on moveend), and a frame that read the config late
     // would color differently than one that read it early.
     const config = this.map.configSnapshot();
+    const screenCdf = this.map.paletteCdf;
 
     const targetZoom = this.map.effectiveZoom;
     const rects = buildFrameRects(
@@ -136,8 +154,8 @@ class ZoomAnimator {
     const coloring = coloringOptions(config);
     const standardPalette = !coloring.distanceEstimate && !coloring.atomDomain;
 
-    // Histogram coloring (the color-mapping slider): each standard-mode frame
-    // is equalized against its own escape-value distribution over its
+    // Histogram coloring (the color-mapping slider), with adaptive colors:
+    // each standard-mode frame is equalized against its own escape-value distribution over its
     // effective window (the per-frame window derived below) — exactly as the
     // live view rebuilds its CDF for whatever it currently shows at that
     // depth (it does so per moveend in manual-window mode too, not just when
@@ -158,6 +176,12 @@ class ZoomAnimator {
         ? config.histogramColoring / 100
         : 0;
 
+    // Steady colors replace those per-frame tables with one mapping shared by
+    // the whole run, so a point keeps its color as the camera moves. The
+    // slider still blends toward each frame's linear window; fully equalized,
+    // the windows drop out and needn't be measured.
+    const steady = spec.colors === "steady" && equalizeStrength > 0;
+
     // Palette windows: the config's window describes the deep target view's
     // iteration counts, which dwarf a shallow frame's — held fixed across the
     // sweep it clamps most frames to one end of the palette (a zoom-in would
@@ -169,16 +193,31 @@ class ZoomAnimator {
     // slice of each frame's range (relativeManualRanges). The fixed-palette
     // modes normalize to 0..1 and need no windows. A single-frame animation
     // is the target view itself: auto mode still measures its own fit, while
-    // the manual window already applies exactly as configured.
+    // the manual window already applies exactly as configured. Steady colors
+    // treat an auto-fitted window like a manual one: the fit on screen and
+    // the target frame's own can differ slightly (their shapes do), and the
+    // steady mapping is anchored to the one on screen.
     const measureRanges =
-      standardPalette && (config.paletteAutoFit || total > 1);
-    const fittedRanges = measureRanges
-      ? await this.buildFrameRanges(rects, spec, total)
-      : null;
+      standardPalette &&
+      (config.paletteAutoFit || total > 1) &&
+      !(steady && equalizeStrength >= 1);
+    const [fittedRanges, steadyMapping] = await Promise.all([
+      measureRanges ? this.buildFrameRanges(rects, spec, total) : null,
+      steady
+        ? this.measureSteadyMapping(
+            rects,
+            spec,
+            targetZoom,
+            config,
+            screenCdf,
+            equalizeStrength,
+          )
+        : null,
+    ]);
     const frameRanges =
       fittedRanges === null
         ? null
-        : config.paletteAutoFit
+        : config.paletteAutoFit && !steady
           ? fittedRanges
           : this.relativeManualRanges(
               fittedRanges,
@@ -215,6 +254,7 @@ class ZoomAnimator {
               frameRanges ? frameRanges[index] : null,
               equalizeStrength,
               config,
+              steadyMapping,
             );
           } catch (error) {
             failure ??= error;
@@ -282,13 +322,15 @@ class ZoomAnimator {
    * 0 the recolor also carries a histogram-equalization table built from
    * this frame's own values over that window, so recorded frames equalize
    * per depth exactly like the live view — see `equalizeStrength` in
-   * generate for why a per-frame table is used. */
+   * generate for why a per-frame table is used. A `steadyMapping` replaces
+   * that table with the one shared by every frame. */
   private async renderFrame(
     rect: TileRect,
     spec: AnimationSpec,
     range: PaletteRange | null,
     strength: number,
     config: MandelbrotConfig,
+    steadyMapping: SteadyMapping | null,
   ): Promise<ImageBitmap> {
     const renderer = this.map.regionRenderer;
     const equalize = strength > 0;
@@ -332,24 +374,35 @@ class ZoomAnimator {
         min: config.paletteMinIter,
         max: config.paletteMaxIter,
       };
-      // Histogram coloring: equalize against this frame's own escape-value
-      // distribution over that window, blended toward linear by `strength`
-      // (see fittedCdfForRender / buildPaletteCdf). Null (linear, no table) at
-      // strength 0 or when the frame has no escaped mass in the window.
-      const cdf = equalize
-        ? fittedCdfForRender(
-            response,
-            spec.width,
-            spec.height,
-            window,
-            strength,
-          )
-        : null;
-      image = await renderer.recolor(response.values, {
-        ...coloringOptions(config, cdf),
-        paletteMinIter: window.min,
-        paletteMaxIter: window.max,
-      });
+      if (steadyMapping) {
+        const frame = steadyFrameColoring(
+          steadyMapping,
+          response.values,
+          window,
+          strength,
+          coloringOptions(config),
+        );
+        image = await renderer.recolor(frame.values, frame.coloring);
+      } else {
+        // Histogram coloring: equalize against this frame's own escape-value
+        // distribution over that window, blended toward linear by `strength`
+        // (see fittedCdfForRender / buildPaletteCdf). Null (linear, no table)
+        // at strength 0 or when the frame has no escaped mass in the window.
+        const cdf = equalize
+          ? fittedCdfForRender(
+              response,
+              spec.width,
+              spec.height,
+              window,
+              strength,
+            )
+          : null;
+        image = await renderer.recolor(response.values, {
+          ...coloringOptions(config, cdf),
+          paletteMinIter: window.min,
+          paletteMaxIter: window.max,
+        });
+      }
     }
 
     const canvas = document.createElement("canvas");
@@ -367,6 +420,48 @@ class ZoomAnimator {
     return createImageBitmap(canvas);
   }
 
+  /** Builds the run's shared color mapping (see steadyColors.ts) from the
+   * on-screen mapping and small renders sampled across the zoom. Sampling
+   * follows depth rather than frame count: a longer video covers the same
+   * iteration counts, just more slowly. */
+  private async measureSteadyMapping(
+    rects: TileRect[],
+    spec: AnimationSpec,
+    targetZoom: number,
+    config: MandelbrotConfig,
+    screenCdf: Float32Array | null,
+    strength: number,
+  ): Promise<SteadyMapping> {
+    const scale = Math.min(
+      1,
+      STEADY_SAMPLE_LONG_SIDE / Math.max(spec.width, spec.height),
+    );
+    const width = Math.max(1, Math.round(spec.width * scale));
+    const height = Math.max(1, Math.round(spec.height * scale));
+    const levels = Math.abs(targetZoom - FULL_SET_EFFECTIVE_ZOOM);
+    const sampleCount = Math.ceil(levels * STEADY_SAMPLES_PER_ZOOM_LEVEL) + 1;
+
+    const samples = await Promise.all(
+      evenlySpacedIndices(rects.length, sampleCount).map((index) =>
+        this.map.regionRenderer.renderRegion(
+          rects[index],
+          width,
+          height,
+          true,
+          undefined,
+          coloringOptions(config),
+        ),
+      ),
+    );
+
+    return buildSteadyMapping(
+      { min: config.paletteMinIter, max: config.paletteMaxIter },
+      screenCdf,
+      strength,
+      samples.flatMap(({ values }) => (values ? [values] : [])),
+    );
+  }
+
   /** The smoothed auto-palette range for every frame. The fitted iteration
    * range grows with zoom depth but a per-frame fit also jitters (the
    * percentile clip lands in different histogram buckets frame to frame),
@@ -382,7 +477,10 @@ class ZoomAnimator {
     spec: AnimationSpec,
     total: number,
   ): Promise<(PaletteRange | null)[]> {
-    const anchorIndices = anchorFrameIndices(total);
+    const anchorIndices = evenlySpacedIndices(
+      total,
+      Math.round(total / FRAMES_PER_PALETTE_ANCHOR) + 1,
+    );
     const anchors = await Promise.all(
       anchorIndices.map(async (index) => ({
         index,
@@ -566,22 +664,18 @@ class ZoomAnimator {
   }
 }
 
-/** Evenly spaced frame indices to measure the palette range at, always
- * including the first and last frame. The count scales with the frame total
- * (about one anchor per FRAMES_PER_PALETTE_ANCHOR frames), floored at two so a
- * multi-frame sweep always interpolates between endpoints. Rounding can
- * collapse neighbours on short animations, so duplicates are dropped. */
-function anchorFrameIndices(total: number): number[] {
+/** About `count` evenly spaced frame indices to measure at, always including
+ * the first and last frame: at least two on a multi-frame sweep, so there are
+ * always endpoints to interpolate between, and at most one per frame. Rounding
+ * can collapse neighbours on short animations, so duplicates are dropped. */
+function evenlySpacedIndices(total: number, count: number): number[] {
   if (total <= 1) {
     return [0];
   }
-  const anchorCount = Math.min(
-    total,
-    Math.max(2, Math.round(total / FRAMES_PER_PALETTE_ANCHOR) + 1),
-  );
+  const clamped = Math.min(total, Math.max(2, count));
   const indices: number[] = [];
-  for (let anchor = 0; anchor < anchorCount; anchor++) {
-    const index = Math.round((anchor * (total - 1)) / (anchorCount - 1));
+  for (let i = 0; i < clamped; i++) {
+    const index = Math.round((i * (total - 1)) / (clamped - 1));
     if (indices[indices.length - 1] !== index) {
       indices.push(index);
     }

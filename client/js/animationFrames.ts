@@ -19,8 +19,15 @@ import type { TileRect } from "./protocol";
 
 export type AnimationKind = "in" | "out";
 
+/** How frames are colored under histogram coloring: "steady" keeps each
+ * point's color for the whole video (see steadyColors.ts); "adaptive"
+ * equalizes every frame on its own. Without histogram coloring there is
+ * nothing to choose and both color alike. */
+export type AnimationColors = "steady" | "adaptive";
+
 export type AnimationSpec = {
   kind: AnimationKind;
+  colors: AnimationColors;
   width: number;
   height: number;
   durationSeconds: number;
@@ -30,7 +37,7 @@ export type AnimationSpec = {
 // The fully-zoomed-out end of every animation: the effective zoom at which the
 // whole set frames the viewport (the app's initial desktop view). Zooming "in"
 // starts here and ends at the target; zooming "out" is the reverse.
-const FULL_SET_EFFECTIVE_ZOOM = 3;
+export const FULL_SET_EFFECTIVE_ZOOM = 3;
 
 /** The number of frames an animation of this spec renders (at least one). */
 export function frameCount(spec: AnimationSpec): number {

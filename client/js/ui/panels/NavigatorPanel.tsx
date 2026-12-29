@@ -6,7 +6,14 @@ import NavigatorEngine, {
   NAVIGATOR_CANVAS_LABELS,
   NAVIGATOR_HINTS,
 } from "../NavigatorEngine";
+import type { NavigatorMode } from "../../state/uiState";
+import { type ChoiceOption, SegmentedChoice } from "../controls";
 import { Panel } from "./Panel";
+
+const NAVIGATOR_MODE_OPTIONS: ChoiceOption<NavigatorMode>[] = [
+  { value: "minimap", label: "Minimap" },
+  { value: "julia", label: "Julia set" },
+];
 
 // The details id keeps its historical juliaSet name: the open/closed
 // persistence is keyed by it. The elements inside use navigator* ids
@@ -58,22 +65,15 @@ export function NavigatorPanel(): JSX.Element {
 
   return (
     <Panel id="juliaSet" class="mobile-hidden" summary={<span>Navigator</span>}>
-      <div class="input-wrapper">
-        <select
-          id="navigatorViewMode"
-          name="navigatorViewMode"
-          aria-label="Navigator view"
-          class="full-width"
-          value={mode}
-          onChange={(event) => {
-            ui.navigatorMode.value =
-              event.currentTarget.value === "julia" ? "julia" : "minimap";
-          }}
-        >
-          <option value="minimap">Minimap</option>
-          <option value="julia">Julia set</option>
-        </select>
-      </div>
+      <SegmentedChoice
+        name="navigatorViewMode"
+        label="Navigator view"
+        options={NAVIGATOR_MODE_OPTIONS}
+        value={mode}
+        onChange={(value) => {
+          ui.navigatorMode.value = value;
+        }}
+      />
       <p class="secondary" id="navigatorHint">
         {NAVIGATOR_HINTS[mode]}
       </p>

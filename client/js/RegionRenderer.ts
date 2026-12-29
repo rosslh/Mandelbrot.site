@@ -49,12 +49,11 @@ class RegionRenderer {
    * mappings. The optional `frame` pins the bounds to an explicit origin and
    * zoom offset instead of the map's current ones; the appearance settings
    * still come from the map either way. The optional `coloring` overrides the
-   * palette mapping entirely: consumers that manage their own per-render
-   * palette (the zoom animator, which colors each frame to its own window and
-   * equalization table; the image export, which equalizes to the exported
-   * region's own distribution) pass one so the render does not inherit the
-   * map's viewport-global table, which is fit to the on-screen view rather
-   * than the off-screen region being rendered. The optional `pixelRatio` is
+   * palette mapping entirely: consumers that manage their own palette (the
+   * zoom animator, which colors frames whose iteration counts are not the
+   * on-screen view's; the image export, whose columns must all share the
+   * mapping resolved when it started) pass one so the render does not inherit
+   * the map's live viewport-global table. The optional `pixelRatio` is
    * how many render pixels span one displayed pixel (see
    * TileRenderPayload.pixelRatio); omitted means 1. */
   buildPayload(

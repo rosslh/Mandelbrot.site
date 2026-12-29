@@ -7,10 +7,11 @@ import {
   isFixedPaletteMethod,
   MandelbrotConfig,
 } from "./config";
-import { fittedCdfForValues, TileIterationRange } from "./TileCache";
+import { fittedCdfForRender, fittedRangeForRender } from "./TileCache";
 import { embedTextChunks } from "./pngMetadata";
 import { buildZip, encodeNpyFloat32 } from "./dataExport";
 import {
+  ColoringOptions,
   MandelbrotResponse,
   OptimiseRequest,
   OptimiseResponse,
@@ -18,6 +19,41 @@ import {
 } from "./protocol";
 
 type ColumnLayout = { subBounds: TileRect; width: number; xOffset: number };
+
+/** How a saved image is colored: "screen" keeps the on-screen mapping, so
+ * everything visible keeps its colors and added area continues them; "fit"
+ * refits the mapping to the whole saved image. */
+export type ExportColors = "screen" | "fit";
+
+/** A color mapping resolved for an export: the config carrying the palette
+ * window actually used, plus its equalization table (null for linear). */
+type ResolvedMapping = {
+  config: MandelbrotConfig;
+  paletteCdf: Float32Array | null;
+};
+
+/** A small render of the whole export, kept with its escape values so either
+ * color choice can be applied without rendering again. */
+export type ExportPreview = {
+  width: number;
+  height: number;
+  response: MandelbrotResponse;
+};
+
+// The preview's longer side, in render pixels. This is also the resolution
+// "fit" exports measure their mapping at, whatever size is being saved (see
+// fitMapping), so it is deliberately not scaled by the device pixel ratio.
+const PREVIEW_LONG_SIDE = 640;
+
+/** Whether the two export color choices can differ for this config. The
+ * fixed-palette methods have no mapping to refit, and a manual window with a
+ * linear mapping leaves nothing to fit. */
+export function canFitExportColors(config: MandelbrotConfig): boolean {
+  return (
+    !isFixedPaletteMethod(config) &&
+    (config.paletteAutoFit || config.histogramColoring > 0)
+  );
+}
 
 class ImageSaver {
   private map: MandelbrotMap;
@@ -30,22 +66,31 @@ class ImageSaver {
     totalWidth: number,
     totalHeight: number,
     optimize: boolean,
+    colors: ExportColors,
     onStartOptimizing?: () => void,
   ) {
-    // Snapshot the config once for the whole export: the auto palette fit
-    // and navigation rewrite the live config while the columns render, and
-    // both the coloring and the metadata must describe one point in time.
-    const config = this.map.configSnapshot();
+    // Snapshot the mapping once for the whole export: the auto palette fit
+    // and navigation rewrite the live config and table while the columns
+    // render, and both the coloring and the metadata must describe one point
+    // in time.
+    const onScreen = this.screenMapping();
     const bounds = this.adjustBoundsForAspectRatio(
       this.map.mapBoundsInTileSpace,
       totalWidth,
       totalHeight,
     );
+    const mapping =
+      colors === "fit"
+        ? this.fitMapping(
+            await this.renderPreview(totalWidth, totalHeight),
+            onScreen,
+          )
+        : onScreen;
     const imageCanvases = await this.generateImageColumns(
       bounds,
       totalWidth,
       totalHeight,
-      config,
+      coloringOptions(mapping.config, mapping.paletteCdf),
     );
     const finalCanvas = this.combineImageColumns(
       imageCanvases,
@@ -54,10 +99,107 @@ class ImageSaver {
     );
     await this.saveCanvasAsImage(
       finalCanvas,
-      config,
+      mapping.config,
       optimize,
       onStartOptimizing,
     );
+  }
+
+  /** Renders the whole export at preview size, for its escape values. The
+   * framing comes from the requested dimensions, not the (rounded) preview
+   * ones, so it is exactly the saved file's. */
+  async renderPreview(
+    totalWidth: number,
+    totalHeight: number,
+  ): Promise<ExportPreview> {
+    const scale = PREVIEW_LONG_SIDE / Math.max(totalWidth, totalHeight);
+    const width = Math.max(1, Math.round(totalWidth * scale));
+    const height = Math.max(1, Math.round(totalHeight * scale));
+    const response = await this.map.regionRenderer.renderRegion(
+      this.adjustBoundsForAspectRatio(
+        this.map.mapBoundsInTileSpace,
+        totalWidth,
+        totalHeight,
+      ),
+      width,
+      height,
+      true,
+      undefined,
+      coloringOptions(this.map.config),
+      this.map.regionRenderer.viewPixelRatio(width, height),
+    );
+    return { width, height, response };
+  }
+
+  /** Colors a preview as a save made right now would be, from its cached
+   * escape values. */
+  async colorPreview(
+    preview: ExportPreview,
+    colors: ExportColors,
+  ): Promise<ImageData> {
+    const onScreen = this.screenMapping();
+    const { config, paletteCdf } =
+      colors === "fit" ? this.fitMapping(preview, onScreen) : onScreen;
+    const { values } = preview.response;
+    if (!values) {
+      throw new Error("Preview render did not return escape values");
+    }
+    const image = await this.map.regionRenderer.recolor(
+      values,
+      coloringOptions(config, paletteCdf),
+    );
+    return new ImageData(
+      Uint8ClampedArray.from(image),
+      preview.width,
+      preview.height,
+    );
+  }
+
+  /** The mapping currently on screen: the palette window plus the map's
+   * viewport-global equalization table. */
+  private screenMapping(): ResolvedMapping {
+    return {
+      config: this.map.configSnapshot(),
+      paletteCdf: this.map.paletteCdf,
+    };
+  }
+
+  /** The mapping refit to a whole export: its own palette window under
+   * auto-fit (a manual window is the user's and never moves), then its own
+   * equalization table over that window. Always measured on the preview-size
+   * render, never the full-size one: high color densities amplify the small
+   * differences between fits made at two resolutions, and the saved file has
+   * to match the preview the choice was made from. */
+  private fitMapping(
+    { width, height, response }: ExportPreview,
+    { config, paletteCdf }: ResolvedMapping,
+  ): ResolvedMapping {
+    if (!canFitExportColors(config)) {
+      return { config, paletteCdf };
+    }
+
+    // Null when nothing in the export escaped; any window colors that alike.
+    const range = config.paletteAutoFit
+      ? fittedRangeForRender(response, width, height)
+      : null;
+    const window = range ?? {
+      min: config.paletteMinIter,
+      max: config.paletteMaxIter,
+    };
+    return {
+      config: {
+        ...config,
+        paletteMinIter: window.min,
+        paletteMaxIter: window.max,
+      },
+      paletteCdf: fittedCdfForRender(
+        response,
+        width,
+        height,
+        window,
+        config.histogramColoring / 100,
+      ),
+    };
   }
 
   /** Exports the current view's per-pixel escape values (issue #47) as a ZIP
@@ -195,160 +337,38 @@ class ImageSaver {
     return columns;
   }
 
-  /** Renders the export's columns, colored to the export itself rather than
-   * to the screen. The coloring is passed explicitly so the columns never
-   * inherit the map's viewport-global equalization table: that table is fit
-   * to the on-screen distribution, and the export's region (aspect-adjusted
-   * bounds) and resolution are not the screen's. When histogram coloring is
-   * active, the columns render for their escape values first and are then
-   * recolored through one table fit to the whole export's own distribution
-   * (fitting per column would seam the gradient at every column edge);
-   * otherwise the columns render straight to canvases with the linear
-   * mapping. The palette window still comes from the config — under auto-fit
-   * that is the viewport's fitted window, kept so the export's window
-   * matches what the user dialed in on screen. */
-  private async generateImageColumns(
+  /** Renders the export's columns straight to canvases. The coloring is
+   * passed explicitly, rather than inherited from the map, so every column
+   * shares the one mapping resolved when the export started: the live window
+   * and equalization table can be refit while the columns render, which would
+   * seam the image where the mapping changed. */
+  private generateImageColumns(
     bounds: TileRect,
     totalWidth: number,
     totalHeight: number,
-    config: MandelbrotConfig,
+    coloring: ColoringOptions,
   ): Promise<HTMLCanvasElement[]> {
-    const columns = this.columnLayout(bounds, totalWidth);
-    const coloring = coloringOptions(config);
     // The export's resolution relative to the screen, so a distance-estimate
     // export draws the boundary at the on-screen weight (issue #54).
     const pixelRatio = this.map.regionRenderer.viewPixelRatio(
       totalWidth,
       totalHeight,
     );
-    // Mirrors the map's own CDF gating (rebuildPaletteCdf): the fixed-palette
-    // methods normalize to 0..1 and are never equalized.
-    const strength =
-      !isFixedPaletteMethod(config) && config.histogramColoring > 0
-        ? config.histogramColoring / 100
-        : 0;
-
-    if (strength <= 0) {
-      return Promise.all(
-        columns.map((column) =>
-          this.map.regionRenderer.renderToCanvas(
-            column.subBounds,
-            column.width,
-            totalHeight,
-            coloring,
-            pixelRatio,
-          ),
-        ),
-      );
-    }
-
-    const responses = await Promise.all(
-      columns.map((column) =>
-        this.map.regionRenderer.renderRegion(
+    return Promise.all(
+      this.columnLayout(bounds, totalWidth).map((column) =>
+        this.map.regionRenderer.renderToCanvas(
           column.subBounds,
           column.width,
           totalHeight,
-          true,
-          undefined,
           coloring,
           pixelRatio,
         ),
       ),
     );
-
-    const cdf = this.exportCdf(
-      responses,
-      columns,
-      totalWidth,
-      totalHeight,
-      config,
-      strength,
-    );
-    // A null table means there is no distribution to equalize to (no escaped
-    // pixels, degenerate window); the provisional linear renders stand.
-    const images =
-      cdf === null
-        ? responses.map((response) => response.image)
-        : await Promise.all(
-            responses.map((response) =>
-              this.map.regionRenderer.recolor(
-                response.values as Float32Array,
-                coloringOptions(config, cdf),
-              ),
-            ),
-          );
-
-    return images.map((image, i) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = columns[i].width;
-      canvas.height = totalHeight;
-      const context = canvas.getContext("2d");
-      if (!context) {
-        throw new Error("Could not get canvas context for image column");
-      }
-      context.putImageData(
-        new ImageData(
-          Uint8ClampedArray.from(image),
-          columns[i].width,
-          totalHeight,
-        ),
-        0,
-        0,
-      );
-      return canvas;
-    });
-  }
-
-  /** The equalization table fit to the whole export's own escape values over
-   * the config's palette window (see fittedCdfForValues), or null (linear)
-   * when the export has nothing to equalize to. The columns are stitched into
-   * one buffer first so the neighbor-capped, center-weighted histogram scan
-   * sees the export as the single image it is. */
-  private exportCdf(
-    responses: MandelbrotResponse[],
-    columns: ColumnLayout[],
-    totalWidth: number,
-    totalHeight: number,
-    config: MandelbrotConfig,
-    strength: number,
-  ): Float32Array | null {
-    const columnValues = responses.map((response) => response.values);
-    if (columnValues.some((values) => values === null)) {
-      return null;
-    }
-
-    let range: TileIterationRange | null = null;
-    for (const response of responses) {
-      if (response.minIter === null || response.maxIter === null) {
-        continue;
-      }
-      range =
-        range === null
-          ? { min: response.minIter, max: response.maxIter }
-          : {
-              min: Math.min(range.min, response.minIter),
-              max: Math.max(range.max, response.maxIter),
-            };
-    }
-
-    return fittedCdfForValues(
-      this.stitchColumnValues(
-        columns,
-        columnValues as Float32Array[],
-        totalWidth,
-        totalHeight,
-      ),
-      totalWidth,
-      totalHeight,
-      range,
-      { min: config.paletteMinIter, max: config.paletteMaxIter },
-      strength,
-    );
   }
 
   /** Stitches per-column row-major value buffers into one row-major
-   * `totalHeight x totalWidth` array. Shared by the raw-data export and the
-   * image export's histogram fit. */
+   * `totalHeight x totalWidth` array, for the raw-data export. */
   private stitchColumnValues(
     columns: ColumnLayout[],
     columnValues: Float32Array[],
@@ -396,9 +416,10 @@ class ImageSaver {
    * auto-fit the window values are viewport-fitted state that an opener's
    * own refit would replace — their window size and aspect differ, so their
    * fit does too — while an export exists to reproduce this render, so its
-   * metadata marks the range manual with the values actually used. (Under
-   * histogram coloring the equalization table is still rebuilt from the
-   * opener's visible distribution, so regeneration there is close rather
+   * metadata marks the range manual with the values actually used: the
+   * on-screen window, or the refit one when the colors were fit to the image.
+   * (Under histogram coloring the equalization table is still rebuilt from
+   * the opener's visible distribution, so regeneration there is close rather
    * than exact; the table is viewport state with no serial form.) */
   private pinnedConfig(config: MandelbrotConfig): MandelbrotConfig {
     return { ...config, paletteAutoFit: false };

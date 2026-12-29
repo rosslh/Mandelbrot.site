@@ -1,44 +1,5 @@
-:root {
-  // Colors
-  --gray-50: #fafafa;
-  --gray-100: #f5f5f5;
-  --gray-200: #e5e5e5;
-  --gray-300: #d4d4d4;
-  --gray-400: #a3a3a3;
-  --gray-500: #737373;
-  --gray-600: #525252;
-  --gray-700: #404040;
-  --gray-800: #262626;
-  --gray-900: #171717;
-  --gray-950: #0a0a0a;
-  // The palette-histogram drag handles.
-  --red-500: #ef4444;
-
-  // Spacing
-  --space-2: 2px;
-  --space-4: 4px;
-  --space-8: 8px;
-  --space-12: 12px;
-  --space-16: 16px;
-  --space-20: 20px;
-  --space-24: 24px;
-  --space-28: 28px;
-  --space-32: 32px;
-  --space-36: 36px;
-
-  // Font sizes
-  --font-size-xs: 12px;
-  --font-size-sm: 14px;
-  --font-size-md: 16px;
-  --font-size-lg: 20px;
-
-  // Border radius
-  --border-radius: 4px;
-
-  // Z-index
-  --z-index-overlay: 2000;
-  --z-index-modal: 3000;
-}
+@use "tokens";
+@use "controls";
 
 #leaflet {
   position: absolute;
@@ -82,6 +43,32 @@ html.fractal-root {
 .leaflet-control-zoom {
   margin-top: calc(env(safe-area-inset-top) + var(--space-12)) !important;
   margin-left: calc(env(safe-area-inset-left) + var(--space-12)) !important;
+}
+
+// Leaflet's stylesheet loads after this one, hence the specific selectors.
+.leaflet-container .leaflet-control-zoom.leaflet-bar {
+  border: 1px solid var(--border-surface);
+  border-radius: var(--border-radius-lg);
+  box-shadow: none;
+  overflow: hidden;
+
+  a {
+    color: var(--color-text);
+    background-color: var(--surface-panel);
+    border-color: var(--border-surface);
+
+    &:hover {
+      background-color: var(--surface-hover);
+    }
+
+    &:focus-visible {
+      outline-offset: -2px;
+    }
+
+    &.leaflet-disabled {
+      color: var(--gray-500);
+    }
+  }
 }
 
 // Sits in the corner container directly beneath the zoom control; shown
@@ -132,18 +119,26 @@ html.fractal-root {
 
 .overlay {
   padding: var(--space-8);
-  background: color-mix(in sRGB, var(--gray-950) 80%, transparent);
+  background: var(--surface-panel);
   backdrop-filter: blur(3px);
   z-index: var(--z-index-overlay);
-  text-shadow: 0 0 var(--space-2) var(--gray-950);
-  color: var(--gray-50);
+  color: var(--color-text);
   position: absolute;
   font-size: var(--font-size-sm);
   min-width: 230px;
-  border: 1px solid var(--gray-500);
+  border: 1px solid var(--border-surface);
+}
 
+.overlay,
+.blog-post {
   a {
-    color: var(--gray-50);
+    color: var(--color-text);
+    text-decoration-color: var(--gray-500);
+    text-underline-offset: 2px;
+
+    &:hover {
+      text-decoration-color: currentcolor;
+    }
   }
 }
 
@@ -151,7 +146,7 @@ html.fractal-root {
 // (see PointTooltip.ts): the hovered point's coordinates and escape time.
 .point-tooltip {
   min-width: unset;
-  border-radius: var(--border-radius);
+  border-radius: var(--border-radius-lg);
   font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -161,7 +156,7 @@ html.fractal-root {
   // sole readout of sub-pixel movement; dim it slightly so it reads as
   // secondary to the absolute coordinates.
   .point-tooltip-offset {
-    color: var(--gray-300);
+    color: var(--color-text-subtle);
 
     &[hidden] {
       display: none;
@@ -169,29 +164,12 @@ html.fractal-root {
   }
 
   // The copy button only shows on the pinned tooltip (see PointTooltip.ts);
-  // it floats in the top-right corner, clear of the coordinate rows.
+  // it sits in the top-right corner, in the padding the pinned state adds.
   .point-tooltip-copy {
-    float: right;
-    margin-left: var(--space-8);
-    background: none;
-    border: none;
-    color: var(--gray-400);
-    padding: var(--space-2);
-    border-radius: var(--border-radius);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    position: absolute;
+    top: var(--space-4);
+    right: var(--space-4);
     font-size: var(--font-size-sm);
-    cursor: pointer;
-
-    &:hover {
-      color: var(--gray-50);
-      background-color: var(--gray-700);
-    }
-
-    &[hidden] {
-      display: none;
-    }
   }
 
   // Pinned, the readout stays put and its coordinates become selectable, so
@@ -199,6 +177,7 @@ html.fractal-root {
   &.pinned {
     white-space: normal;
     max-width: 320px;
+    padding-right: var(--space-36);
     word-break: break-all;
     user-select: text;
   }
@@ -219,6 +198,10 @@ html.fractal-root {
   display: flex;
   align-items: center;
   gap: var(--space-12);
+  padding: var(--space-8) var(--space-12);
+  // Docked in the corner, so only the edges facing the fractal are drawn.
+  border-width: 1px 1px 0 0;
+  border-top-right-radius: var(--border-radius-lg);
 
   .nav-links {
     display: flex;
@@ -240,7 +223,7 @@ html.fractal-root {
   #navSpacer {
     width: 1px;
     align-self: stretch;
-    border-right: 1px solid var(--gray-500);
+    border-right: 1px solid var(--border-surface);
   }
 }
 
@@ -255,7 +238,10 @@ html.fractal-root {
   top: env(safe-area-inset-top);
   right: env(safe-area-inset-right);
   display: flex;
-  padding-top: 0;
+  padding: 0 var(--space-12);
+  // Docked in the corner, so only the edges facing the fractal are drawn.
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: var(--border-radius-lg);
   flex-direction: column;
 
   #shortcuts {
@@ -302,17 +288,8 @@ html.fractal-root {
     }
   }
 
-  .iteration-buttons {
-    display: inline-flex;
-    gap: var(--space-8);
-    margin-top: -26px;
-    margin-left: auto;
-    margin-right: calc(var(--space-24) * 4);
-    transform: translateX(100%);
-  }
-
   details {
-    border-top: 1px solid var(--gray-500);
+    border-top: 1px solid var(--border-surface);
 
     &:first-child {
       border-top: none;
@@ -320,20 +297,17 @@ html.fractal-root {
 
     summary {
       cursor: pointer;
-      font-weight: bold;
-      padding: var(--space-12) 0;
+      font-weight: 600;
+      box-sizing: border-box;
+      min-height: 40px;
+      padding: var(--space-8) 0;
       user-select: none;
       display: flex;
       align-items: center;
       justify-content: space-between;
 
       &:hover {
-        color: var(--gray-300);
-      }
-
-      > span,
-      > label {
-        padding-left: var(--space-4);
+        color: var(--color-text-muted);
       }
 
       > label {
@@ -342,22 +316,7 @@ html.fractal-root {
 
       .reset-button {
         font-size: var(--font-size-sm);
-        background: none;
-        color: var(--gray-400);
-        padding: var(--space-4);
-        margin-right: var(--space-4);
-        border-radius: 50%;
-        width: 24px;
-        height: 24px;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
         visibility: hidden;
-
-        &:hover {
-          color: var(--gray-50);
-          background-color: var(--gray-700);
-        }
 
         &.visible {
           visibility: visible;
@@ -369,9 +328,10 @@ html.fractal-root {
       display: flex;
       flex-direction: column;
       gap: var(--space-12);
+      padding-top: var(--space-4);
       padding-bottom: var(--space-16);
-      padding-left: var(--space-8);
-      padding-right: var(--space-4);
+      // Dimmer than the headings and the values, so both stand out.
+      color: var(--color-text-muted);
     }
   }
 }
@@ -398,8 +358,26 @@ datalist {
   }
 
   > input,
-  > select {
-    width: 92px;
+  > select,
+  > .input-stack {
+    width: 108px;
+  }
+
+  // A field with its shortcut buttons beneath it.
+  > .input-stack {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+
+    > input {
+      width: 100%;
+    }
+
+    > button {
+      flex: 1;
+      height: var(--space-24);
+      padding: 0;
+    }
   }
 
   > input[type="range"] {
@@ -421,6 +399,11 @@ datalist {
 
   &.align-start {
     align-items: flex-start;
+
+    // Lines the first line of text up with the field beside it.
+    > label {
+      padding-top: 5px;
+    }
   }
 
   label.label-with-subtitle {
@@ -428,11 +411,6 @@ datalist {
     flex-direction: column;
     gap: var(--space-4);
   }
-}
-
-.secondary {
-  color: var(--gray-300);
-  font-size: var(--font-size-xs);
 }
 
 // Legend keying the precision-tier diagnostics overlay (issue #50) to the
@@ -445,7 +423,7 @@ datalist {
   flex-direction: column;
   gap: var(--space-4);
   font-size: var(--font-size-xs);
-  color: var(--gray-300);
+  color: var(--color-text-muted);
 
   // The display above would defeat the hidden attribute syncTierLegend
   // toggles the legend with.
@@ -507,8 +485,8 @@ datalist {
     display: block;
     width: 100%;
     height: 64px;
-    background-color: var(--gray-900);
-    border: 1px solid var(--gray-600);
+    background-color: var(--surface-control);
+    border: 1px solid var(--border-control);
     border-radius: var(--border-radius);
     // The markers set the palette range by dragging.
     cursor: ew-resize;
@@ -535,12 +513,13 @@ datalist {
     }
 
     dt {
-      color: var(--gray-400);
+      color: var(--color-text-subtle);
       font-size: var(--font-size-xs);
     }
 
     dd {
       margin: 0;
+      color: var(--color-text);
       font-size: var(--font-size-xs);
       font-variant-numeric: tabular-nums;
     }
@@ -560,8 +539,8 @@ datalist {
     // The Julia set is symmetric about the origin, so a square keeps it
     // undistorted while filling the sidebar column width.
     aspect-ratio: 1 / 1;
-    background-color: var(--gray-900);
-    border: 1px solid var(--gray-600);
+    background-color: var(--surface-control);
+    border: 1px solid var(--border-control);
     border-radius: var(--border-radius);
     overflow: hidden;
   }
@@ -619,10 +598,13 @@ datalist {
     justify-content: space-between;
     gap: var(--space-8);
     border-radius: var(--border-radius);
+    // Pulled out so the text lines up with the panel while the hover
+    // background gets some room around it.
+    margin: 0 calc(-1 * var(--space-4));
     padding: var(--space-2) var(--space-4);
 
     &:hover {
-      background-color: var(--gray-800);
+      background-color: var(--surface-hover);
 
       .pinned-location-actions {
         visibility: visible;
@@ -642,11 +624,7 @@ datalist {
   .pinned-location-rename-input {
     flex: 1 1 auto;
     min-width: 0;
-    font: inherit;
-    color: var(--gray-50);
-    background-color: var(--gray-900);
-    border: 1px solid var(--gray-600);
-    border-radius: var(--border-radius);
+    height: var(--space-24);
     padding: 0 var(--space-4);
   }
 
@@ -670,21 +648,9 @@ datalist {
     }
   }
 
-  .pinned-location-action {
-    background: none;
-    border: none;
-    color: var(--gray-400);
-    padding: var(--space-4);
-    border-radius: var(--border-radius);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: var(--font-size-md);
-
-    &:hover {
-      color: var(--gray-50);
-      background-color: var(--gray-700);
-    }
+  // The row behind it already uses the hover surface.
+  .pinned-location-action:hover {
+    background-color: var(--gray-700);
   }
 }
 
@@ -692,37 +658,12 @@ datalist {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-left: var(--space-8);
-  padding-right: var(--space-8);
-  padding-top: var(--space-12);
-  border-top: 1px solid var(--gray-500);
+  padding: var(--space-8) 0;
+  border-top: 1px solid var(--border-surface);
 
-  > button {
-    background: none;
-    border: none;
-    color: var(--gray-50);
-    height: var(--space-32);
-    width: var(--space-32);
-    font-size: var(--font-size-lg);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-
-    &:hover {
-      color: var(--gray-300);
-    }
-
-    &#showControls {
-      display: none;
-    }
+  #showControls {
+    display: none;
   }
-}
-
-button.underline-button {
-  background: none;
-  border: none;
-  color: var(--gray-50);
-  text-decoration: underline;
 }
 
 .canadian-hosting-badge:not([hidden]) {
@@ -748,78 +689,118 @@ button.underline-button {
 }
 
 .form-modal {
-  padding: var(--space-12);
-  // Long prose (e.g. the change-power confirmation) would otherwise stretch
-  // the dialog to its single-line width.
-  max-width: min(420px, calc(100vw - 2 * var(--space-16)));
+  --control-height: var(--space-32);
+
+  box-sizing: border-box;
+  width: 460px;
+  max-width: calc(100vw - 2 * var(--space-16));
+  // The form carries the padding, so that the pinned actions can reach the
+  // dialog's edge.
+  padding: 0;
+  background: var(--surface-dialog);
+  backdrop-filter: none;
+  border-radius: var(--border-radius-lg);
+  box-shadow: var(--shadow-dialog);
+
+  &::backdrop {
+    background: var(--surface-backdrop);
+  }
+
+  h2,
+  p {
+    margin: 0;
+  }
+
+  h2 {
+    font-size: var(--font-size-lg);
+    font-weight: 600;
+  }
+
+  p {
+    line-height: 1.4;
+  }
 
   form {
     display: flex;
     flex-direction: column;
-    gap: var(--space-12);
+    gap: var(--space-16);
+    padding: var(--space-20) var(--space-20) 0;
+  }
 
-    .submit-or-cancel {
-      display: flex;
-      align-items: center;
-      gap: var(--space-8);
-      justify-content: flex-end;
-
-      button[type="submit"] {
-        flex-grow: 1;
-      }
-    }
+  input[type="number"] {
+    width: 88px;
   }
 }
 
-code {
-  color: var(--gray-100);
-  background-color: var(--gray-700);
-  padding: var(--space-4);
-  line-height: 1;
-  overflow: hidden;
-  display: inline;
-  border-radius: var(--border-radius);
-  font-size: var(--font-size-sm);
-}
+// One labeled row of a dialog's form.
+.form-field {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: start;
 
-button,
-input,
-select {
-  border: none;
-  padding: var(--space-2);
-  background-color: var(--gray-50);
-  color: var(--gray-950);
-  border-radius: var(--border-radius);
-
-  &:not(:disabled):hover {
-    opacity: 0.9;
+  // Tall enough to center the label on the row's first control.
+  .form-field-label {
+    line-height: var(--control-height);
+    color: var(--color-text-muted);
   }
 
-  &:disabled {
-    opacity: 0.7;
+  .form-field-control {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-4) var(--space-8);
+    min-height: var(--control-height);
+  }
+
+  .form-field-unit {
+    color: var(--color-text-subtle);
+  }
+
+  .form-field-description {
+    width: 100%;
+  }
+
+  .checkbox-wrapper {
+    width: 100%;
+    min-height: 28px;
   }
 }
 
-button,
-select,
-input[type="checkbox"] {
-  cursor: pointer;
+// Pinned, so the actions stay in view when a short window makes the dialog
+// scroll.
+.submit-or-cancel {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-8);
+  padding: var(--space-4) 0 var(--space-20);
+  background-color: var(--surface-dialog);
+
+  button[type="submit"] {
+    min-width: 96px;
+    // Progress labels count up; equal-width digits keep the button still.
+    font-variant-numeric: tabular-nums;
+  }
 }
 
-.checkbox-wrapper {
+// A fixed size, so the dialog doesn't move when the preview arrives or its
+// shape changes; it shrinks on short windows to keep the form in reach.
+#saveImagePreview {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
+  justify-content: center;
+  height: min(236px, 30vh);
+  overflow: hidden;
+  background-color: var(--surface-control);
+  border-radius: var(--border-radius);
 
-  // `display: flex` would otherwise override the hidden attribute (e.g. the
-  // auto-fit checkbox in the fixed-palette coloring methods).
-  &[hidden] {
-    display: none;
+  canvas {
+    min-width: 0;
+    max-width: 100%;
+    max-height: 100%;
   }
-}
-
-input[type="text"] {
-  cursor: text;
 }
 
 button#exitFullScreen {
@@ -840,8 +821,7 @@ input {
   }
 
   #inputsWrapper {
-    padding-top: var(--space-12);
-    padding-bottom: 0;
+    padding-top: var(--space-8);
 
     details {
       border-top: none;
@@ -860,7 +840,8 @@ input {
   }
 
   #navigation {
-    padding-bottom: var(--space-8);
+    // Spans the full width here, so there is no free corner to round.
+    border-radius: 0;
 
     .nav-heading {
       font-size: var(--font-size-md);
@@ -897,9 +878,7 @@ input {
       }
 
       .button-wrapper {
-        padding: 0;
         border-top: none;
-        padding-top: var(--space-8);
 
         > button:not(#showControls) {
           display: none !important;
@@ -933,7 +912,7 @@ input {
   }
 }
 
-// Blog styles below
+// Articles and the privacy policy
 
 .blog-post-root {
   background: #1e0a30 url("https://mandelbrot.site/static/blog-background.png")
@@ -942,56 +921,67 @@ input {
   .blog-post {
     display: flex;
     gap: var(--space-12);
-    text-shadow: 0 0 var(--space-2) var(--gray-950);
-    color: var(--gray-50);
+    color: var(--color-text);
     font-size: var(--font-size-md);
 
-    a {
-      color: var(--gray-50);
-
-      &.active {
-        font-style: italic;
-        text-decoration: none;
-      }
-    }
-
     nav {
-      border-right: 1px solid var(--gray-500);
-      background: color-mix(in sRGB, var(--gray-950) 25%, transparent);
-      padding-top: calc(env(safe-area-inset-top) + var(--space-16));
-      padding-right: var(--space-24);
-      padding-bottom: var(--space-16);
-      padding-left: var(--space-24);
+      box-sizing: border-box;
+      flex: 0 0 324px;
+      border-right: 1px solid var(--border-surface);
+      background: var(--surface-panel);
+      padding-top: calc(env(safe-area-inset-top) + var(--space-24));
+      padding-right: var(--space-16);
+      padding-bottom: var(--space-24);
+      padding-left: calc(env(safe-area-inset-left) + var(--space-16));
 
       ul {
         list-style: none;
         padding: 0;
         margin: 0;
+      }
 
-        li.github {
-          padding-top: var(--space-24);
-          display: flex;
-          justify-content: center;
+      .site-name,
+      .nav-section {
+        margin: 0;
+        padding: 0 var(--space-8);
+      }
 
-          > * {
-            text-shadow: none !important;
-          }
+      .site-name {
+        margin-bottom: var(--space-12);
+        font-size: var(--font-size-lg);
+        font-weight: 600;
+      }
+
+      .nav-section {
+        margin-top: var(--space-24);
+        margin-bottom: var(--space-4);
+        color: var(--color-text-subtle);
+        font-size: var(--font-size-sm);
+        font-weight: 600;
+      }
+
+      .nav-item {
+        display: block;
+        padding: var(--space-8);
+        color: var(--color-text-muted);
+        border-radius: var(--border-radius);
+        line-height: 1.4;
+        text-decoration: none;
+
+        &:hover {
+          color: var(--color-text);
+          background-color: var(--surface-hover);
         }
 
-        li.topics {
-          padding-top: var(--space-24);
+        &.active {
+          color: var(--color-on-accent);
+          background-color: var(--color-accent);
         }
+      }
 
-        li {
-          line-height: 1.6;
-          padding: var(--space-12) 0;
-
-          .site-name {
-            line-height: 1.6;
-            padding: 0;
-            margin: 0;
-          }
-        }
+      .nav-badges {
+        display: flex;
+        padding: var(--space-24) var(--space-8) 0;
       }
     }
 
@@ -1006,7 +996,8 @@ input {
         margin: 0 auto;
 
         h1 {
-          line-height: 2;
+          margin: var(--space-12) 0 var(--space-32);
+          line-height: 1.25;
         }
 
         p,
@@ -1033,7 +1024,7 @@ input {
 
       nav {
         border-right: none;
-        border-bottom: 1px solid var(--gray-500);
+        border-bottom: 1px solid var(--border-surface);
       }
 
       main {

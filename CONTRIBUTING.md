@@ -71,7 +71,7 @@ Important paths:
 - [`mandelbrot/src/lib_test.rs`](mandelbrot/src/lib_test.rs): Rust tests and snapshots.
 - [`client/js`](client/js): front-end behavior, tile mapping, and controls.
 - [`client/html`](client/html): HTML templates.
-- [`client/css`](client/css): styles.
+- [`client/css`](client/css): styles. See its [design system guide](client/css/README.md) before adding interface.
 - [`client/blog`](client/blog): blog content.
 - [`bench`](bench): WebAssembly performance benchmark harness (see [`bench/README.md`](bench/README.md)).
 

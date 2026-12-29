@@ -11,6 +11,23 @@ const Dotenv = require("dotenv-webpack");
 
 const dist = path.resolve(__dirname, "dist");
 
+// The article template's nav links: a class for each topic, set on the current
+// one.
+function navLinkClasses(slug) {
+  return fromPairs(
+    [
+      "howMandelbrotSiteWasBuilt",
+      "whatIsMandelbrotSet",
+      "historyOfMandelbrotSet",
+      "whoWasBenoitMandelbrot",
+      "whyMandelbrotSetImportant",
+    ].map((topic) => [
+      `${topic}Class`,
+      camelCase(slug) === topic ? "active" : "",
+    ]),
+  );
+}
+
 function getBlogPostPlugins() {
   const blogDir = "./blog";
   const blogPostPlugins = [];
@@ -23,21 +40,6 @@ function getBlogPostPlugins() {
     const html = marked(body);
     const htmlFile = file.replace(".md", ".html");
     const slug = htmlFile.replace(/\.html$/, "");
-    const slugCamel = camelCase(slug);
-
-    const linkClasses = fromPairs(
-      [
-        "howMandelbrotSiteWasBuiltClass",
-        "whatIsMandelbrotSetClass",
-        "historyOfMandelbrotSetClass",
-        "whoWasBenoitMandelbrotClass",
-        "whyMandelbrotSetImportantClass",
-      ].map((c) => {
-        const checkSlug = c.split("Class")[0];
-        return [c, slugCamel === checkSlug ? "active" : ""];
-      }),
-    );
-
     blogPostPlugins.push(
       new HtmlWebpackPlugin({
         filename: htmlFile,
@@ -47,7 +49,8 @@ function getBlogPostPlugins() {
           description: attributes.excerpt,
           content: html,
           slug,
-          ...linkClasses,
+          noindex: false,
+          ...navLinkClasses(slug),
         },
       }),
     );
@@ -58,7 +61,15 @@ function getBlogPostPlugins() {
 
 const privacyPolicyPlugin = new HtmlWebpackPlugin({
   filename: "privacy-policy.html",
-  template: path.join(__dirname, "html", "privacy-policy.html"),
+  template: "./html/blog-template.html",
+  templateParameters: {
+    title: "Privacy Policy",
+    description: "How Mandelbrot.site collects, uses and shares information.",
+    content: fs.readFileSync("./html/privacy-policy.html", "utf8"),
+    slug: "privacy-policy",
+    noindex: true,
+    ...navLinkClasses("privacy-policy"),
+  },
 });
 
 const blogPostPlugins = getBlogPostPlugins();

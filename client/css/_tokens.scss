@@ -1,0 +1,74 @@
+// Design tokens. The gray ramp and the scales are the raw values; components
+// use the roles below them, so a role can change in one place.
+:root {
+  // Gray ramp
+  --gray-50: #fafafa;
+  --gray-100: #f5f5f5;
+  --gray-200: #e5e5e5;
+  --gray-300: #d4d4d4;
+  --gray-400: #a3a3a3;
+  --gray-500: #737373;
+  --gray-600: #525252;
+  --gray-700: #404040;
+  --gray-800: #262626;
+  --gray-900: #171717;
+  --gray-950: #0a0a0a;
+  // The palette-histogram drag handles.
+  --red-500: #ef4444;
+
+  // Spacing
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-8: 8px;
+  --space-12: 12px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-28: 28px;
+  --space-32: 32px;
+  --space-36: 36px;
+
+  // Font sizes
+  --font-size-xs: 12px;
+  --font-size-sm: 14px;
+  --font-size-md: 16px;
+  --font-size-lg: 20px;
+
+  // Border radius: controls and chips, grouped controls, whole surfaces
+  --border-radius: 4px;
+  --border-radius-md: 6px;
+  --border-radius-lg: 8px;
+
+  // Text
+  --color-text: var(--gray-50);
+  --color-text-muted: var(--gray-300);
+  --color-text-subtle: var(--gray-400);
+
+  // The one accent is white: the interface stays neutral so it never competes
+  // with the fractal's colors. It marks primary actions and selected states.
+  --color-accent: var(--gray-50);
+  --color-accent-hover: var(--gray-200);
+  --color-on-accent: var(--gray-950);
+  --color-focus: var(--gray-50);
+
+  // Surfaces. Panels let a little of the fractal through; dialogs are solid,
+  // so that nothing behind them competes with the color preview.
+  --surface-panel: color-mix(in sRGB, var(--gray-950) 88%, transparent);
+  --surface-dialog: var(--gray-950);
+  --surface-control: var(--gray-900);
+  --surface-hover: var(--gray-800);
+  --surface-backdrop: rgb(10 10 10 / 50%);
+  --shadow-dialog: 0 16px 48px rgb(0 0 0 / 50%);
+
+  // Borders
+  --border-surface: var(--gray-700);
+  --border-control: var(--gray-600);
+  --border-control-hover: var(--gray-500);
+
+  // Height of buttons and fields. Dialogs raise it (see .form-modal).
+  --control-height: 28px;
+
+  // Z-index
+  --z-index-overlay: 2000;
+  --z-index-modal: 3000;
+}

@@ -1,0 +1,210 @@
+// The shared controls every surface is built from. See css/README.md for when
+// to use which. Selectors stay at one class or element so that layout rules in
+// styles.scss can size and place controls without fighting specificity.
+
+button,
+input,
+select {
+  border: none;
+  color: var(--color-text);
+  border-radius: var(--border-radius);
+  // Native parts (checkboxes, sliders, steppers, menus) follow the dark theme.
+  color-scheme: dark;
+  accent-color: var(--color-accent);
+
+  &:disabled {
+    opacity: 0.7;
+  }
+}
+
+button,
+select,
+summary,
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
+  &:not(:disabled) {
+    cursor: pointer;
+  }
+}
+
+a,
+button,
+input,
+select,
+summary {
+  &:focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 1px;
+  }
+}
+
+// Fields. :where() keeps the exclusions from adding specificity.
+input:where(:not([type="checkbox"], [type="radio"], [type="range"])),
+select {
+  box-sizing: border-box;
+  height: var(--control-height);
+  padding: 0 var(--space-8);
+  background-color: var(--surface-control);
+  border: 1px solid var(--border-control);
+
+  &:not(:disabled):hover {
+    border-color: var(--border-control-hover);
+  }
+}
+
+select {
+  // Browsers inset a select's text further on their own.
+  padding: 0 var(--space-4);
+}
+
+input[type="checkbox"],
+input[type="range"] {
+  margin: 0;
+}
+
+// Buttons. A bare <button> is the primary action; the classes below step it
+// down.
+button {
+  height: var(--control-height);
+  padding: 0 var(--space-16);
+  color: var(--color-on-accent);
+  background-color: var(--color-accent);
+  font-weight: 600;
+
+  &:not(:disabled):hover {
+    background-color: var(--color-accent-hover);
+  }
+}
+
+.button-secondary {
+  padding: 0 var(--space-8);
+  color: var(--color-text);
+  background-color: var(--surface-control);
+  border: 1px solid var(--border-control);
+  font-weight: normal;
+
+  &:not(:disabled):hover {
+    background-color: var(--surface-hover);
+    border-color: var(--border-control-hover);
+  }
+}
+
+.button-quiet,
+.icon-button {
+  color: var(--color-text-muted);
+  background: none;
+  font-weight: normal;
+
+  &:not(:disabled):hover {
+    color: var(--color-text);
+    background-color: var(--surface-hover);
+  }
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--space-24);
+  height: var(--space-24);
+  padding: 0;
+  font-size: var(--font-size-md);
+
+  &[hidden] {
+    display: none;
+  }
+}
+
+.icon-button-large {
+  width: var(--space-32);
+  height: var(--space-32);
+  font-size: var(--font-size-lg);
+}
+
+.checkbox-wrapper {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+
+  // `display: flex` would otherwise override the hidden attribute (e.g. the
+  // auto-fit checkbox in the fixed-palette coloring methods).
+  &[hidden] {
+    display: none;
+  }
+}
+
+.segmented-choice {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--control-height);
+  padding: var(--space-2);
+  background-color: var(--surface-control);
+  border: 1px solid var(--border-control);
+  border-radius: var(--border-radius-md);
+
+  label {
+    position: relative;
+    flex: 1;
+    display: flex;
+  }
+
+  // Kept in place over its segment, invisible, so it still takes focus and
+  // clicks as a native radio button.
+  input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    opacity: 0;
+  }
+
+  span {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 var(--space-8);
+    color: var(--color-text-muted);
+    border-radius: var(--border-radius);
+  }
+
+  input:not(:disabled):hover + span {
+    color: var(--color-text);
+  }
+
+  input:checked + span,
+  input:checked:not(:disabled):hover + span {
+    color: var(--color-on-accent);
+    background-color: var(--color-accent);
+  }
+
+  input:focus-visible + span {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 3px;
+  }
+
+  input:disabled + span {
+    opacity: 0.7;
+  }
+}
+
+.secondary {
+  color: var(--color-text-subtle);
+  font-size: var(--font-size-xs);
+}
+
+code {
+  color: var(--color-text);
+  background-color: var(--surface-hover);
+  padding: var(--space-4);
+  line-height: 1;
+  overflow: hidden;
+  display: inline;
+  border: 1px solid var(--border-surface);
+  border-radius: var(--border-radius);
+  font-size: var(--font-size-sm);
+}

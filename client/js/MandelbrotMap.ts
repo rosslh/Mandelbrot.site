@@ -131,8 +131,10 @@ class MandelbrotMap extends L.Map {
   // for the linear mapping. Built from the visible escape-value distribution
   // over the current palette window (rebuildPaletteCdf) and passed to every
   // tile render and recolor, so the two stay byte-identical and tiles share
-  // one mapping (no seams).
-  paletteCdf: Float32Array | null = null;
+  // one mapping (no seams). Signal-backed so UI that shows the on-screen
+  // mapping elsewhere (the save dialog's preview) can follow rebuilds, which
+  // change no config signal; replaced only when its contents change.
+  readonly paletteCdfSignal = signal<Float32Array | null>(null);
   // Increments whenever a recolor pass or full re-render starts, so stale
   // in-flight recolor results are dropped instead of painting mixed palettes.
   private recolorGeneration = 0;
@@ -416,6 +418,14 @@ class MandelbrotMap extends L.Map {
     };
   }
 
+  get paletteCdf(): Float32Array | null {
+    return this.paletteCdfSignal.peek();
+  }
+
+  private set paletteCdf(cdf: Float32Array | null) {
+    this.paletteCdfSignal.value = cdf;
+  }
+
   public get mapBoundsInTileSpace(): TileRect {
     const zoom = this.getZoom();
     const bounds = this.getBounds();
@@ -512,7 +522,9 @@ class MandelbrotMap extends L.Map {
         cdf.length === previous.length &&
         cdf.every((entry, index) => entry === previous[index]));
 
-    this.paletteCdf = cdf;
+    if (!unchanged) {
+      this.paletteCdf = cdf;
+    }
     return !unchanged;
   }
 

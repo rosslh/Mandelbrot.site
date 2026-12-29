@@ -56,7 +56,7 @@ export function ResetButton({
   return (
     <button
       type="button"
-      class={`reset-button${visible ? " visible" : ""}`}
+      class={`icon-button reset-button${visible ? " visible" : ""}`}
       id={spec.buttonId}
       title={title}
       onClick={() => resetPanel(map, spec)}

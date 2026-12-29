@@ -11,12 +11,21 @@
 
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { canFitExportColors } from "../ImageSaver";
+import type { ExportColors } from "../ImageSaver";
 import { AnimationCancelledError, AnimationProgress } from "../ZoomAnimator";
-import type { AnimationKind, AnimationSpec } from "../animationFrames";
+import type {
+  AnimationColors,
+  AnimationKind,
+  AnimationSpec,
+} from "../animationFrames";
 import { logEvent } from "../analytics";
 import { applyNumberSetting } from "../state/settingsController";
 import { useApp } from "./AppContext";
 import { useDialog } from "./hooks";
+import { type ChoiceOption, Field, SegmentedChoice } from "./controls";
+import { SaveImagePreview } from "./SaveImagePreview";
+import type { ImageSize } from "./SaveImagePreview";
 
 function Modal({
   id,
@@ -59,20 +68,62 @@ function SubmitOrCancel({
 }): JSX.Element {
   return (
     <div class="submit-or-cancel">
-      <button type="submit" id={submitId} disabled={busy}>
-        {busy && busyLabel !== null ? busyLabel : idleLabel}
-      </button>
       <button
         type="button"
         id={cancelId}
-        class="underline-button"
+        class="button-quiet"
         disabled={busy && !cancelEnabledWhileBusy}
         onClick={onCancel}
       >
         Cancel
       </button>
+      <button type="submit" id={submitId} disabled={busy}>
+        {busy && busyLabel !== null ? busyLabel : idleLabel}
+      </button>
     </div>
   );
+}
+
+const EXPORT_COLOR_OPTIONS: ChoiceOption<ExportColors>[] = [
+  {
+    value: "screen",
+    label: "Match screen",
+    description: "Keeps the colors you see now.",
+  },
+  {
+    value: "fit",
+    label: "Fit to image",
+    description: "Spreads the palette across the whole saved image.",
+  },
+];
+
+const ANIMATION_KIND_OPTIONS: ChoiceOption<AnimationKind>[] = [
+  { value: "in", label: "Zoom in to here" },
+  { value: "out", label: "Zoom out from here" },
+];
+
+const ANIMATION_COLOR_OPTIONS: ChoiceOption<AnimationColors>[] = [
+  {
+    value: "steady",
+    label: "Keep steady",
+    description: "Each point keeps its color for the whole video.",
+  },
+  {
+    value: "adaptive",
+    label: "Adapt to each depth",
+    description: "Spreads the palette at every depth, so colors shift.",
+  },
+];
+
+/** The save dialog's dimensions, or null while they are missing or invalid. */
+function readImageSize(
+  widthInput: HTMLInputElement | null,
+  heightInput: HTMLInputElement | null,
+): ImageSize | null {
+  const width = Number(widthInput?.value);
+  const height = Number(heightInput?.value);
+  const valid = (value: number) => Number.isInteger(value) && value > 0;
+  return valid(width) && valid(height) ? { width, height } : null;
 }
 
 export function SaveImageModal(): JSX.Element {
@@ -83,12 +134,27 @@ export function SaveImageModal(): JSX.Element {
   const widthRef = useRef<HTMLInputElement>(null);
   const heightRef = useRef<HTMLInputElement>(null);
   const exportRawDataRef = useRef<HTMLInputElement>(null);
+  const [colors, setColors] = useState<ExportColors>("screen");
+  // The last valid dimensions, which the preview keeps showing while an edit
+  // is incomplete. Null while the modal is closed.
+  const [previewSize, setPreviewSize] = useState<ImageSize | null>(null);
   const optimizeImage = ui.optimizeImage.value;
+  // The choice only appears when the two options can differ.
+  const { coloringMethod, paletteAutoFit, histogramColoring } =
+    map.store.signals;
+  const canFitColors = canFitExportColors({
+    ...map.config,
+    coloringMethod: coloringMethod.value,
+    paletteAutoFit: paletteAutoFit.value,
+    histogramColoring: histogramColoring.value,
+  });
 
   // Prepare the form's fields each time the modal opens; the optimize
-  // preference persists (it lives in uiState), everything else resets.
+  // preference persists (it lives in uiState), everything else resets — the
+  // colors too, since the better choice depends on the view.
   useEffect(() => {
     if (!open) {
+      setPreviewSize(null);
       return;
     }
     const scale = 2 * (window.devicePixelRatio || 1);
@@ -101,7 +167,16 @@ export function SaveImageModal(): JSX.Element {
     if (exportRawDataRef.current) {
       exportRawDataRef.current.checked = false;
     }
+    setColors("screen");
+    setPreviewSize(readImageSize(widthRef.current, heightRef.current));
   }, [open]);
+
+  const onSizeInput = () => {
+    const size = readImageSize(widthRef.current, heightRef.current);
+    if (size) {
+      setPreviewSize(size);
+    }
+  };
 
   const close = () => {
     if (!busy) {
@@ -114,15 +189,11 @@ export function SaveImageModal(): JSX.Element {
     if (busy) {
       return;
     }
-    const width = Number(widthRef.current?.value);
-    const height = Number(heightRef.current?.value);
-
-    if (!width || Number.isNaN(width) || width <= 0) {
+    const size = readImageSize(widthRef.current, heightRef.current);
+    if (!size) {
       return;
     }
-    if (!height || Number.isNaN(height) || height <= 0) {
-      return;
-    }
+    const { width, height } = size;
 
     void logEvent(map, "imageSave");
 
@@ -136,6 +207,7 @@ export function SaveImageModal(): JSX.Element {
         width,
         height,
         shouldOptimize,
+        colors,
         shouldOptimize ? () => setBusyLabel("Optimizing...") : undefined,
       )
       .then(() => {
@@ -170,53 +242,73 @@ export function SaveImageModal(): JSX.Element {
       }}
     >
       <form id="saveImageForm" onSubmit={onSubmit}>
-        <strong>Save image</strong>
-        <div class="input-wrapper">
-          <label for="imageWidth">Width (px)</label>
+        <h2>Save image</h2>
+        {open && previewSize && (
+          <SaveImagePreview size={previewSize} colors={colors} />
+        )}
+        <Field id="imageSizeLabel" label="Size">
           <input
             type="number"
             required
+            min="1"
             id="imageWidth"
             name="imageWidth"
+            aria-label="Width in pixels"
             ref={widthRef}
+            onInput={onSizeInput}
           />
-        </div>
-        <div class="input-wrapper">
-          <label for="imageHeight">Height (px)</label>
+          <span aria-hidden="true">×</span>
           <input
             type="number"
             required
+            min="1"
             id="imageHeight"
             name="imageHeight"
+            aria-label="Height in pixels"
             ref={heightRef}
+            onInput={onSizeInput}
           />
-        </div>
-        <div class="checkbox-wrapper">
-          <input
-            type="checkbox"
-            id="optimizeImage"
-            name="optimizeImage"
-            checked={optimizeImage}
-            onChange={(event) => {
-              ui.optimizeImage.value = event.currentTarget.checked;
-            }}
-          />
-          <label for="optimizeImage">
-            Reduce file size <span class="secondary">(slow)</span>
-          </label>
-        </div>
-        <div class="checkbox-wrapper">
-          <input
-            type="checkbox"
-            id="exportRawData"
-            name="exportRawData"
-            ref={exportRawDataRef}
-          />
-          <label for="exportRawData">
-            Also export raw iteration data{" "}
-            <span class="secondary">(.npy in a .zip)</span>
-          </label>
-        </div>
+          <span class="form-field-unit">px</span>
+        </Field>
+        {canFitColors && (
+          <Field id="imageColorsLabel" label="Colors">
+            <SegmentedChoice
+              name="imageColors"
+              options={EXPORT_COLOR_OPTIONS}
+              value={colors}
+              disabled={busy}
+              onChange={(value) => setColors(value)}
+            />
+          </Field>
+        )}
+        <Field id="imageOptionsLabel" label="Options">
+          <div class="checkbox-wrapper">
+            <input
+              type="checkbox"
+              id="optimizeImage"
+              name="optimizeImage"
+              checked={optimizeImage}
+              onChange={(event) => {
+                ui.optimizeImage.value = event.currentTarget.checked;
+              }}
+            />
+            <label for="optimizeImage">
+              Reduce file size <span class="secondary">(slow)</span>
+            </label>
+          </div>
+          <div class="checkbox-wrapper">
+            <input
+              type="checkbox"
+              id="exportRawData"
+              name="exportRawData"
+              ref={exportRawDataRef}
+            />
+            <label for="exportRawData">
+              Also export raw data{" "}
+              <span class="secondary">(.npy in a .zip)</span>
+            </label>
+          </div>
+        </Field>
         <SubmitOrCancel
           submitId="saveImageSubmit"
           cancelId="saveImageCancel"
@@ -232,31 +324,31 @@ export function SaveImageModal(): JSX.Element {
 
 /** Validates the animation modal's inputs into an `AnimationSpec`, or null
  * when any value is missing or out of range. */
-function readAnimationSpec(refs: {
-  kind: HTMLSelectElement | null;
+function readAnimationSpec(fields: {
+  kind: AnimationKind;
+  colors: AnimationColors;
   width: HTMLInputElement | null;
   height: HTMLInputElement | null;
   duration: HTMLInputElement | null;
   fps: HTMLInputElement | null;
 }): AnimationSpec | null {
-  const width = Number(refs.width?.value);
-  const height = Number(refs.height?.value);
-  const durationSeconds = Number(refs.duration?.value);
-  const fps = Number(refs.fps?.value);
-  const kind = refs.kind?.value as AnimationKind;
+  const width = Number(fields.width?.value);
+  const height = Number(fields.height?.value);
+  const durationSeconds = Number(fields.duration?.value);
+  const fps = Number(fields.fps?.value);
 
   const positive = (value: number) => Number.isFinite(value) && value > 0;
   if (
     !positive(width) ||
     !positive(height) ||
     !positive(durationSeconds) ||
-    !positive(fps) ||
-    (kind !== "in" && kind !== "out")
+    !positive(fps)
   ) {
     return null;
   }
 
-  return { kind, width, height, durationSeconds, fps };
+  const { kind, colors } = fields;
+  return { kind, colors, width, height, durationSeconds, fps };
 }
 
 function animationProgressLabel(progress: AnimationProgress): string {
@@ -277,11 +369,17 @@ export function AnimateModal(): JSX.Element {
   const open = ui.animateModalOpen.value;
   const [busy, setBusy] = useState(false);
   const [busyLabel, setBusyLabel] = useState<string | null>(null);
-  const kindRef = useRef<HTMLSelectElement>(null);
+  const [kind, setKind] = useState<AnimationKind>("in");
   const widthRef = useRef<HTMLInputElement>(null);
   const heightRef = useRef<HTMLInputElement>(null);
   const durationRef = useRef<HTMLInputElement>(null);
   const fpsRef = useRef<HTMLInputElement>(null);
+  const [colors, setColors] = useState<AnimationColors>("steady");
+  // Only histogram coloring recolors each frame, so the choice only appears
+  // with it on.
+  const { coloringMethod, histogramColoring } = map.store.signals;
+  const canChooseColors =
+    coloringMethod.value === "standard" && histogramColoring.value > 0;
 
   useEffect(() => {
     if (!open) {
@@ -289,11 +387,12 @@ export function AnimateModal(): JSX.Element {
     }
     // Default to a modest 720p-ish preset: large enough to look good, small
     // enough to render in reasonable time.
-    if (kindRef.current) kindRef.current.value = "in";
+    setKind("in");
     if (widthRef.current) widthRef.current.value = "1280";
     if (heightRef.current) heightRef.current.value = "720";
     if (durationRef.current) durationRef.current.value = "8";
     if (fpsRef.current) fpsRef.current.value = "30";
+    setColors("steady");
   }, [open]);
 
   const cancelBusyTask = () => {
@@ -315,7 +414,8 @@ export function AnimateModal(): JSX.Element {
       return;
     }
     const spec = readAnimationSpec({
-      kind: kindRef.current,
+      kind,
+      colors,
       width: widthRef.current,
       height: heightRef.current,
       duration: durationRef.current,
@@ -361,63 +461,78 @@ export function AnimateModal(): JSX.Element {
       }}
     >
       <form id="animateZoomForm" onSubmit={onSubmit}>
-        <strong>Generate zoom animation</strong>
-        <div class="input-wrapper">
-          <label for="animateKind">Kind</label>
-          <select id="animateKind" name="animateKind" ref={kindRef}>
-            <option value="in">Zoom in to this location</option>
-            <option value="out">Zoom out from this location</option>
-          </select>
-        </div>
-        <div class="input-wrapper">
-          <label for="animateWidth">Width (px)</label>
+        <h2>Generate zoom animation</h2>
+        <Field id="animateKindLabel" label="Direction">
+          <SegmentedChoice
+            name="animateKind"
+            options={ANIMATION_KIND_OPTIONS}
+            value={kind}
+            disabled={busy}
+            onChange={(value) => setKind(value)}
+          />
+        </Field>
+        {canChooseColors && (
+          <Field id="animateColorsLabel" label="Colors">
+            <SegmentedChoice
+              name="animateColors"
+              options={ANIMATION_COLOR_OPTIONS}
+              value={colors}
+              disabled={busy}
+              onChange={(value) => setColors(value)}
+            />
+          </Field>
+        )}
+        <Field id="animateSizeLabel" label="Size">
           <input
             type="number"
             required
             id="animateWidth"
             name="animateWidth"
+            aria-label="Width in pixels"
             min="16"
             max="3840"
             ref={widthRef}
           />
-        </div>
-        <div class="input-wrapper">
-          <label for="animateHeight">Height (px)</label>
+          <span aria-hidden="true">×</span>
           <input
             type="number"
             required
             id="animateHeight"
             name="animateHeight"
+            aria-label="Height in pixels"
             min="16"
             max="2160"
             ref={heightRef}
           />
-        </div>
-        <div class="input-wrapper">
-          <label for="animateDuration">Duration (seconds)</label>
+          <span class="form-field-unit">px</span>
+        </Field>
+        <Field id="animateDurationLabel" label="Duration">
           <input
             type="number"
             required
             id="animateDuration"
             name="animateDuration"
+            aria-label="Duration in seconds"
             min="1"
             max="60"
             step="0.5"
             ref={durationRef}
           />
-        </div>
-        <div class="input-wrapper">
-          <label for="animateFps">Frame rate (fps)</label>
+          <span class="form-field-unit">seconds</span>
+        </Field>
+        <Field id="animateFpsLabel" label="Frame rate">
           <input
             type="number"
             required
             id="animateFps"
             name="animateFps"
+            aria-label="Frame rate in frames per second"
             min="1"
             max="60"
             ref={fpsRef}
           />
-        </div>
+          <span class="form-field-unit">fps</span>
+        </Field>
         <p class="secondary" id="animateHint">
           Higher resolutions, longer durations, and deep zooms take much longer
           to render.
@@ -468,22 +583,22 @@ export function ChangePowerModal(): JSX.Element {
           resolve(true);
         }}
       >
-        <strong>Change power?</strong>
+        <h2>Change power?</h2>
         <p>
           Changing the power renders a different fractal and resets the view to
           its starting position.
         </p>
         <div class="submit-or-cancel">
-          <button type="submit" id="changePowerSubmit">
-            Change
-          </button>
           <button
             type="button"
             id="changePowerCancel"
-            class="underline-button"
+            class="button-quiet"
             onClick={() => resolve(false)}
           >
             Cancel
+          </button>
+          <button type="submit" id="changePowerSubmit" autofocus>
+            Change
           </button>
         </div>
       </form>

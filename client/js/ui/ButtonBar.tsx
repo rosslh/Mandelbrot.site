@@ -46,6 +46,7 @@ export function ButtonBar(): JSX.Element {
         <button
           id="saveImage"
           title="Save image"
+          class="icon-button icon-button-large"
           type="button"
           onClick={(event) => {
             event.stopPropagation();
@@ -59,6 +60,7 @@ export function ButtonBar(): JSX.Element {
         <button
           id="animateZoom"
           title="Generate zoom animation"
+          class="icon-button icon-button-large"
           type="button"
           onClick={(event) => {
             event.stopPropagation();
@@ -71,6 +73,7 @@ export function ButtonBar(): JSX.Element {
       <button
         id="shareButton"
         title="Share current view"
+        class="icon-button icon-button-large"
         type="button"
         onClick={share}
       >
@@ -79,6 +82,7 @@ export function ButtonBar(): JSX.Element {
       <button
         id="hideControls"
         title="Hide controls"
+        class="icon-button icon-button-large"
         type="button"
         onClick={() => document.body.classList.add("hide-overlays")}
       >
@@ -87,6 +91,7 @@ export function ButtonBar(): JSX.Element {
       <button
         id="showControls"
         title="Show controls"
+        class="icon-button icon-button-large"
         type="button"
         onClick={() => document.body.classList.remove("hide-overlays")}
       >
@@ -95,6 +100,7 @@ export function ButtonBar(): JSX.Element {
       <button
         id="exitFullScreen"
         title="Exit full screen"
+        class="icon-button icon-button-large"
         type="button"
         style={isFullscreen ? { display: "inline-block" } : undefined}
         onClick={toggleFullScreen}
@@ -104,6 +110,7 @@ export function ButtonBar(): JSX.Element {
       <button
         id="fullScreen"
         title="Full screen"
+        class="icon-button icon-button-large"
         type="button"
         style={isFullscreen ? { display: "none" } : undefined}
         onClick={toggleFullScreen}

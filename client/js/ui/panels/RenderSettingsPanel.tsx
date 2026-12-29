@@ -154,25 +154,25 @@ export function RenderSettingsPanel(): JSX.Element {
           <span>Max iterations</span>
           <span class="secondary">Detail level</span>
         </label>
-        <SettingNumberInput spec={maxIterationsSpec} />
-      </div>
-      <div class="iteration-buttons">
-        <button
-          type="button"
-          id="maxIterationsMul2"
-          class="underline-button"
-          onClick={() => adjustIterations(map, 2)}
-        >
-          ×2
-        </button>
-        <button
-          type="button"
-          id="maxIterationsDiv2"
-          class="underline-button"
-          onClick={() => adjustIterations(map, 0.5)}
-        >
-          ÷2
-        </button>
+        <div class="input-stack">
+          <SettingNumberInput spec={maxIterationsSpec} />
+          <button
+            type="button"
+            id="maxIterationsMul2"
+            class="button-secondary"
+            onClick={() => adjustIterations(map, 2)}
+          >
+            ×2
+          </button>
+          <button
+            type="button"
+            id="maxIterationsDiv2"
+            class="button-secondary"
+            onClick={() => adjustIterations(map, 0.5)}
+          >
+            ÷2
+          </button>
+        </div>
       </div>
       <div class="input-wrapper mobile-hidden">
         <label for="power" class="label-with-subtitle">

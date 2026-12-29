@@ -465,10 +465,11 @@ export function coloringOptions(
 // layer treat fitted and device-specific state:
 // - Auto-fitted values (the palette window under paletteAutoFit, the
 //   equalization CDF) are viewport state, not settings. Surfaces whose
-//   pixels are not the viewport's (the Julia thumbnail, the minimap,
-//   zoom-animation frames) re-fit over their own pixels via
-//   standaloneColoring below; only viewport-identical consumers (the image
-//   and data exports) inherit them, so the export matches the screen.
+//   pixels are not the viewport's (the Julia thumbnail, the minimap) re-fit
+//   over their own pixels via standaloneColoring below; consumers that extend
+//   the viewport inherit them. Image exports keep the on-screen mapping, and
+//   zoom animations under histogram coloring extend it to every depth, unless
+//   the user picks the option that re-fits instead.
 // - Serialization (share URLs) shares the recipe — the settings plus the
 //   auto/manual mode — so a recipient's view refits itself; a consumer that
 //   must reproduce the result pins it explicitly (the PNG and data-export

@@ -34,7 +34,7 @@
 - Inspect any point with a ctrl+hover tooltip showing full-precision coordinates, escape time, distance to the set boundary, and orbit period.
 - Preview the Julia set for the point under your cursor in a navigator panel that doubles as a full-set minimap.
 - Pin, rename, and revisit interesting locations from the sidebar.
-- Export high-resolution PNGs with view parameters embedded in the metadata, plus optional raw iteration data, or record a zoom animation as a video.
+- Export high-resolution PNGs with a preview of the framing and colors and view parameters embedded in the metadata, plus optional raw iteration data, or record a zoom animation as a video.
 - Share links that preserve the exact location, zoom level, and rendering settings.
 
 ## Gallery

@@ -586,25 +586,27 @@ export function buildPaletteCdf(
   return cdf;
 }
 
-/** The equalization table fit to an offscreen render's own escape values
- * (row-major `height x width` floats, `Infinity` for interior pixels) over
- * the given palette window, at the given blend strength (0..1; see
- * buildPaletteCdf) — for consumers with a private palette fit whose values
- * don't arrive as a single worker response (the image export stitches its
- * columns into one buffer first). `range` is the escaped-pixel iteration
- * range of the values; null (all interior) yields null. Uses the same
- * throwaway single-tile cache as fittedRangeForRender, so the histogram
- * matches the map's on-screen scan exactly. Returns null (linear) at
- * strength 0 or when the window holds no escaped mass. */
-export function fittedCdfForValues(
-  values: Float32Array,
+/** The equalization table fit to a single offscreen render's own escape
+ * values over the given palette window, at the given blend strength (0..1;
+ * see buildPaletteCdf) — the CDF counterpart of `fittedRangeForRender`, for
+ * consumers with a private palette fit (the Navigator panel's Julia
+ * thumbnail and minimap, the zoom animator's frames, image exports fit to the
+ * image). Uses the same throwaway single-tile cache as fittedRangeForRender,
+ * so the histogram matches the map's on-screen scan exactly. Returns null
+ * (linear) at strength 0 or when the render has no escape values. */
+export function fittedCdfForRender(
+  response: MandelbrotResponse,
   width: number,
   height: number,
-  range: TileIterationRange | null,
   window: TileIterationRange,
   strength = 1,
 ): Float32Array | null {
-  if (range === null) {
+  if (
+    strength <= 0 ||
+    !response.values ||
+    response.minIter === null ||
+    response.maxIter === null
+  ) {
     return null;
   }
 
@@ -614,11 +616,11 @@ export function fittedCdfForValues(
   const fitCache = new TileCache();
   fitCache.record(
     { x: 0, y: 0, z: 0 },
-    range.min,
-    range.max,
+    response.minIter,
+    response.maxIter,
     canvas,
-    values,
-    0,
+    response.values,
+    response.tier,
   );
   const stats = fitCache.viewStats({
     xMin: 0,
@@ -629,37 +631,6 @@ export function fittedCdfForValues(
   });
 
   return stats ? buildPaletteCdf(stats, window, strength) : null;
-}
-
-/** The equalization table fit to a single offscreen render's own escape
- * values over the given palette window, at the given blend strength (0..1;
- * see buildPaletteCdf) — the CDF counterpart of `fittedRangeForRender`, for
- * consumers with a private palette fit (the Navigator panel's Julia
- * thumbnail and minimap, the zoom animator's frames). Returns null (linear)
- * at strength 0 or when the render has no escape values. */
-export function fittedCdfForRender(
-  response: MandelbrotResponse,
-  width: number,
-  height: number,
-  window: TileIterationRange,
-  strength = 1,
-): Float32Array | null {
-  if (
-    !response.values ||
-    response.minIter === null ||
-    response.maxIter === null
-  ) {
-    return null;
-  }
-
-  return fittedCdfForValues(
-    response.values,
-    width,
-    height,
-    { min: response.minIter, max: response.maxIter },
-    window,
-    strength,
-  );
 }
 
 /** The auto-palette range fit to a single offscreen render's escape values,

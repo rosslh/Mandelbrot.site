@@ -96,7 +96,7 @@ function PinnedLocationRow({
       <div class="pinned-location-actions">
         <button
           type="button"
-          class="pinned-location-action"
+          class="icon-button pinned-location-action"
           title="Rename"
           aria-label="Rename"
           onClick={(event) => {
@@ -109,7 +109,7 @@ function PinnedLocationRow({
         </button>
         <button
           type="button"
-          class="pinned-location-action"
+          class="icon-button pinned-location-action"
           title="Copy link"
           aria-label="Copy link"
           onClick={(event) => {
@@ -122,7 +122,7 @@ function PinnedLocationRow({
         </button>
         <button
           type="button"
-          class="pinned-location-action"
+          class="icon-button pinned-location-action"
           title="Remove"
           aria-label="Remove"
           onClick={(event) => {

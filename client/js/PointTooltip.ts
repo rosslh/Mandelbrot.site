@@ -142,7 +142,7 @@ class PointTooltip {
     this.periodElement = document.createElement("div");
     this.copyButton = document.createElement("button");
     this.copyButton.type = "button";
-    this.copyButton.className = "point-tooltip-copy";
+    this.copyButton.className = "icon-button point-tooltip-copy";
     this.copyButton.title = "Copy coordinates";
     this.copyButton.setAttribute("aria-label", "Copy coordinates");
     this.copyButton.innerHTML = COPY_ICON;
