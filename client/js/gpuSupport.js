@@ -19,7 +19,7 @@ const MIN_GPU_PIXEL_SPACING = 2 ** -65.5;
 const MAX_TILE_SIZE = 200;
 // The gate has not run on larger budgets, and each pixel runs its whole
 // budget inside one GPU job.
-const MAX_ITERATIONS = 100000;
+export const MAX_ITERATIONS = 100000;
 
 /** Mirrors perturbation::pixel_spacing: the finer of the two axes. */
 function pixelSpacing({ bounds, zoomOffset, imageWidth, imageHeight }) {

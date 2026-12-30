@@ -21,7 +21,7 @@ export { gpuCovers } from "./gpuSupport.js";
 // How long the GPU may go without starting, or without finishing a job,
 // before it counts as hung. Both take milliseconds on a fast GPU, but a slow
 // one can spend seconds compiling shaders, and a job may wait for two from
-// every other worker (gpuPerturb.js MAX_JOB_STEPS puts those near a second).
+// every other worker (gpuPerturb.js MAX_JOB_STEPS).
 const TIMEOUT_MS = 15000;
 
 // A lost device rejects pending work and reports the loss in no particular
@@ -58,8 +58,9 @@ async function withWatchdog(work) {
  *
  * `inject` is a test-only failure (gpuPreference.ts): "shader" (invalid
  * WGSL), "start-hang" (starting never finishes), "lost" (the device is
- * destroyed once ready), "render-hang" (rendering never finishes) or "tile"
- * (every render after the first throws while the device stays up). */
+ * destroyed once ready), "render-hang" (rendering never finishes), "tile"
+ * (every render after the first throws while the device stays up) or
+ * "drop-<job>" (that GPU job is lost without an error, see gpuPerturb.js). */
 export async function createGpuLane({ inject = null } = {}) {
   let device = null;
   let stopped = false;
@@ -77,7 +78,10 @@ export async function createGpuLane({ inject = null } = {}) {
       stopped = true;
     });
     if (inject === "start-hang") await never();
-    return createPerturbKernel(device, { breakShader: inject === "shader" });
+    return createPerturbKernel(device, {
+      breakShader: inject === "shader",
+      dropJob: inject?.startsWith("drop-") ? inject.slice(5) : null,
+    });
   };
 
   let kernel;
