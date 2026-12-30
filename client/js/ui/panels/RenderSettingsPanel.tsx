@@ -16,7 +16,7 @@ import { isGpuAvailable } from "../../state/gpuPreference";
 import { tierLegendEntries } from "../../tierOverlay";
 import { useApp } from "../AppContext";
 import { SettingCheckbox, SettingNumberInput, SettingSelect } from "../inputs";
-import { Panel, ResetButton } from "./Panel";
+import { HelpLabel, Panel, ResetButton } from "./Panel";
 
 // Ceiling on the supersampling rungs offered in the sidebar, as a multiple
 // of the tile's layout size (the engine's own cap is higher; this is a cost
@@ -124,14 +124,14 @@ function RendererSetting(): JSX.Element | null {
   }
 
   return (
-    <div class="mobile-hidden">
+    <div>
       <div class="input-wrapper">
-        <label
+        <HelpLabel
           for="renderer"
-          title="Auto uses the GPU for deep zooms, where it is much faster. Either way, the CPU draws what the GPU can't."
+          help="Auto uses the GPU for deep zooms, where it is much faster. Either way, the CPU draws what the GPU can't."
         >
           Renderer
-        </label>
+        </HelpLabel>
         <SettingSelect spec={settingSpec<SelectSpec>("renderer")}>
           <option value="auto">Auto</option>
           <option value="cpu">CPU</option>
@@ -175,7 +175,6 @@ export function RenderSettingsPanel(): JSX.Element {
   return (
     <Panel
       id="renderSettings"
-      summaryClass="mobile-hidden"
       summary={
         <>
           <span>Render settings</span>
@@ -211,34 +210,34 @@ export function RenderSettingsPanel(): JSX.Element {
           </button>
         </div>
       </div>
-      <div class="input-wrapper mobile-hidden">
+      <div class="input-wrapper">
         <label for="power" class="label-with-subtitle">
           <span>Power</span>
           <span class="secondary">Multibrot order</span>
         </label>
         <SettingNumberInput spec={powerSpec} />
       </div>
-      <div class="input-wrapper mobile-hidden">
-        <label
+      <div class="input-wrapper">
+        <HelpLabel
           for="supersampling"
-          title="Tile render resolution, as a multiple of the tile's on-screen size. 1× renders at exactly that size; the option marked native matches the display pixel-for-pixel; higher options render beyond native resolution and downscale, anti-aliasing the image at a cost that grows with the square of the factor."
+          help="Tile render resolution, as a multiple of the tile's on-screen size. 1× renders at exactly that size; the option marked native matches the display pixel-for-pixel; higher options render beyond native resolution and downscale, anti-aliasing the image at a cost that grows with the square of the factor."
         >
           Supersampling
-        </label>
+        </HelpLabel>
         <SupersamplingSelect />
       </div>
       <RendererSetting />
       {showTierOverlayControl && (
-        <div class="checkbox-wrapper mobile-hidden">
+        <div class="checkbox-wrapper">
           <SettingCheckbox
             spec={settingSpec<CheckboxSpec>("showTierOverlay")}
           />
-          <label
+          <HelpLabel
             for="showTierOverlay"
-            title="Tint each tile by the numeric precision path (direct f64, perturbation, or hybrid float-exp) the renderer picked for it."
+            help="Tint each tile by the numeric precision path (direct f64, perturbation, or hybrid float-exp) the renderer picked for it."
           >
             Precision overlay <span class="secondary">(Diagnostic)</span>
-          </label>
+          </HelpLabel>
         </div>
       )}
       <TierLegend />

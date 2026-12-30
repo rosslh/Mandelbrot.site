@@ -1,0 +1,10 @@
+// Phones, either way up. Must match COMPACT_LAYOUT_QUERY in js/device.ts.
+$compact: "(max-width: 800px), (max-height: 500px)";
+// Everything else.
+$full: "(min-width: 801px) and (min-height: 501px)";
+// Phones on their side.
+$compact-landscape: "(max-height: 500px) and (orientation: landscape)";
+// Where a finger is the main pointer: targets grow.
+$touch: "(pointer: coarse)";
+// Where nothing can hover, so `title` tooltips can't be read.
+$no-hover: "(hover: none)";

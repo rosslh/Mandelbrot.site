@@ -8,11 +8,7 @@ const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0;
 
 export function ShortcutsPanel(): JSX.Element {
   return (
-    <Panel
-      id="shortcuts"
-      class="mobile-hidden"
-      summary={<span>Shortcuts</span>}
-    >
+    <Panel id="shortcuts" summary={<span>Shortcuts</span>}>
       <div class="shortcut-wrapper">
         <code>shift + drag</code>
         <span>Zoom in</span>

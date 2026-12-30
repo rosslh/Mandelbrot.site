@@ -3,7 +3,8 @@
   "categories": ["education", "entertainment", "games"],
   "description": "Explore the infinite complexity of the Mandelbrot Set with this online fractal viewer. Zoom in and generate high resolution images.",
   "dir": "ltr",
-  "display": "minimal-ui",
+  "display": "standalone",
+  "display_override": ["minimal-ui", "standalone"],
   "icons": [
     {
       "purpose": "maskable",

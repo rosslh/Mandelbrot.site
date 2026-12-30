@@ -9,6 +9,7 @@
 // live, invoking cancellation instead of closing; the task is still
 // responsible for finishing (which closes the modal) once it actually stops.
 
+import { saveAs } from "file-saver";
 import type { ComponentChildren, JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { canFitExportColors } from "../ImageSaver";
@@ -20,6 +21,14 @@ import type {
   AnimationSpec,
 } from "../animationFrames";
 import { logEvent } from "../analytics";
+import {
+  canDrawCanvas,
+  canShareFiles,
+  isTouchPrimary,
+  openShareSheet,
+  withScreenAwake,
+} from "../device";
+import { readyFiles } from "../fileDelivery";
 import { applyNumberSetting } from "../state/settingsController";
 import { useApp } from "./AppContext";
 import { useDialog } from "./hooks";
@@ -126,6 +135,33 @@ function readImageSize(
   return valid(width) && valid(height) ? { width, height } : null;
 }
 
+/** The size the save dialog starts with: twice the screen's own resolution,
+ * or as close to it as the browser can draw. */
+function defaultImageSize(): ImageSize {
+  const { screen, innerWidth, innerHeight } = window;
+  const dpr = window.devicePixelRatio || 1;
+  if (!isTouchPrimary()) {
+    return {
+      width: Math.ceil(screen.width * dpr * 2),
+      height: Math.ceil(screen.height * dpr * 2),
+    };
+  }
+
+  // Some devices report the screen's upright size however they are held.
+  const short = Math.min(screen.width, screen.height);
+  const long = Math.max(screen.width, screen.height);
+  const isWide = innerWidth > innerHeight;
+  const sizeAt = (scale: number): ImageSize => ({
+    width: Math.ceil((isWide ? long : short) * dpr * scale),
+    height: Math.ceil((isWide ? short : long) * dpr * scale),
+  });
+  const scale = [2, 1.5, 1].find((candidate) => {
+    const { width, height } = sizeAt(candidate);
+    return canDrawCanvas(width, height);
+  });
+  return sizeAt(scale ?? 0.5);
+}
+
 export function SaveImageModal(): JSX.Element {
   const { map, ui } = useApp();
   const open = ui.saveImageModalOpen.value;
@@ -157,12 +193,12 @@ export function SaveImageModal(): JSX.Element {
       setPreviewSize(null);
       return;
     }
-    const scale = 2 * (window.devicePixelRatio || 1);
+    const defaultSize = defaultImageSize();
     if (widthRef.current) {
-      widthRef.current.value = String(Math.ceil(window.screen.width * scale));
+      widthRef.current.value = String(defaultSize.width);
     }
     if (heightRef.current) {
-      heightRef.current.value = String(Math.ceil(window.screen.height * scale));
+      heightRef.current.value = String(defaultSize.height);
     }
     if (exportRawDataRef.current) {
       exportRawDataRef.current.checked = false;
@@ -194,6 +230,12 @@ export function SaveImageModal(): JSX.Element {
       return;
     }
     const { width, height } = size;
+    if (!canDrawCanvas(width, height)) {
+      alert(
+        "This browser can't create an image that large. Try a smaller size.",
+      );
+      return;
+    }
 
     void logEvent(map, "imageSave");
 
@@ -202,21 +244,19 @@ export function SaveImageModal(): JSX.Element {
     const shouldOptimize = ui.optimizeImage.peek();
     const shouldExportRawData = exportRawDataRef.current?.checked ?? false;
 
-    map.imageSaver
-      .saveVisibleImage(
+    withScreenAwake(async () => {
+      await map.imageSaver.saveVisibleImage(
         width,
         height,
         shouldOptimize,
         colors,
         shouldOptimize ? () => setBusyLabel("Optimizing...") : undefined,
-      )
-      .then(() => {
-        if (!shouldExportRawData) {
-          return;
-        }
+      );
+      if (shouldExportRawData) {
         setBusyLabel("Exporting data...");
-        return map.imageSaver.saveVisibleData(width, height);
-      })
+        await map.imageSaver.saveVisibleData(width, height);
+      }
+    })
       .catch((error: unknown) => {
         alert("Error saving image\n\n" + error);
         console.error(error);
@@ -388,10 +428,15 @@ export function AnimateModal(): JSX.Element {
     // Default to a modest 720p-ish preset: large enough to look good, small
     // enough to render in reasonable time.
     setKind("in");
-    if (widthRef.current) widthRef.current.value = "1280";
-    if (heightRef.current) heightRef.current.value = "720";
-    if (durationRef.current) durationRef.current.value = "8";
-    if (fpsRef.current) fpsRef.current.value = "30";
+    // Smaller still on touch devices, and held the same way up: every frame
+    // is kept in memory until the video is encoded, and phones have less.
+    const isTouch = isTouchPrimary();
+    const isTall = isTouch && window.innerHeight > window.innerWidth;
+    const [long, short] = isTouch ? ["960", "540"] : ["1280", "720"];
+    if (widthRef.current) widthRef.current.value = isTall ? short : long;
+    if (heightRef.current) heightRef.current.value = isTall ? long : short;
+    if (durationRef.current) durationRef.current.value = isTouch ? "6" : "8";
+    if (fpsRef.current) fpsRef.current.value = isTouch ? "24" : "30";
     setColors("steady");
   }, [open]);
 
@@ -427,10 +472,11 @@ export function AnimateModal(): JSX.Element {
 
     setBusy(true);
     setBusyLabel("Preparing...");
-    map.zoomAnimator
-      .generate(spec, (progress: AnimationProgress) => {
+    withScreenAwake(() =>
+      map.zoomAnimator.generate(spec, (progress: AnimationProgress) => {
         setBusyLabel(animationProgressLabel(progress));
-      })
+      }),
+    )
       .catch((error: unknown) => {
         if (error instanceof AnimationCancelledError) {
           return;
@@ -501,7 +547,7 @@ export function AnimateModal(): JSX.Element {
             name="animateHeight"
             aria-label="Height in pixels"
             min="16"
-            max="2160"
+            max="3840"
             ref={heightRef}
           />
           <span class="form-field-unit">px</span>
@@ -536,6 +582,10 @@ export function AnimateModal(): JSX.Element {
         <p class="secondary" id="animateHint">
           Higher resolutions, longer durations, and deep zooms take much longer
           to render.
+          <span class="touch-only">
+            {" "}
+            Large videos can also run a phone out of memory.
+          </span>
         </p>
         <SubmitOrCancel
           submitId="animateZoomSubmit"
@@ -599,6 +649,64 @@ export function ChangePowerModal(): JSX.Element {
           </button>
           <button type="submit" id="changePowerSubmit" autofocus>
             Change
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Offers finished exports to the system's share sheet, or as downloads (see
+ * fileDelivery.ts). Waits for the dialog that made them to close. */
+export function FileReadyModal(): JSX.Element {
+  const { ui } = useApp();
+  const files = readyFiles.value;
+  const open =
+    files.length > 0 &&
+    !ui.saveImageModalOpen.value &&
+    !ui.animateModalOpen.value;
+
+  const close = () => {
+    readyFiles.value = [];
+  };
+
+  const share = async () => {
+    // Some share sheets take one file at a time.
+    const shareable = canShareFiles(files) ? files : files.slice(0, 1);
+    if (!(await openShareSheet({ files: shareable }))) {
+      alert("Sharing didn't work. Try downloading instead.");
+    }
+  };
+
+  return (
+    <Modal id="fileReadyModal" open={open} onCancel={close}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void share();
+        }}
+      >
+        <h2>{files.length > 1 ? "Files ready" : "File ready"}</h2>
+        <p>Share to save to your photos or send to an app, or download.</p>
+        <div class="submit-or-cancel">
+          <button
+            type="button"
+            id="fileReadyClose"
+            class="button-quiet"
+            onClick={close}
+          >
+            Close
+          </button>
+          <button
+            type="button"
+            id="fileReadyDownload"
+            class="button-secondary"
+            onClick={() => files.forEach((file) => saveAs(file, file.name))}
+          >
+            Download
+          </button>
+          <button type="submit" id="fileReadyShare">
+            Share
           </button>
         </div>
       </form>

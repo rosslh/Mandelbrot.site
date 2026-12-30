@@ -6,6 +6,7 @@ import { fittedCdfForRender, fittedRangeForRender } from "../TileCache";
 import { renderSettingsFingerprint, standaloneColoring } from "../config";
 import type { ColoringOptions } from "../protocol";
 import type { NavigatorMode } from "../state/uiState";
+import { lastInputWasTouch } from "../device";
 
 // Minimum spacing between Julia renders while the cursor moves. Each render is
 // a small offscreen image on the worker pool; throttling bounds pool traffic
@@ -23,6 +24,12 @@ export const NAVIGATOR_HINTS: Record<NavigatorMode, string> = {
   minimap: "Where the current view sits in the Mandelbrot set.",
 };
 
+// Without a cursor the Julia set follows the view.
+export const NAVIGATOR_TOUCH_HINTS: Record<NavigatorMode, string> = {
+  ...NAVIGATOR_HINTS,
+  julia: "The Julia set for the center of the view.",
+};
+
 export const NAVIGATOR_CANVAS_LABELS: Record<NavigatorMode, string> = {
   julia: "Julia set for the point under the cursor",
   minimap: "Minimap of the Mandelbrot set with the current view marked",
@@ -33,8 +40,8 @@ export type NavigatorEngineOptions = {
   // The active view mode; owned by the NavigatorPanel component (persisted
   // via uiState), read at render time.
   getMode: () => NavigatorMode;
-  // Whether the panel's <details> is open; nothing renders while it is
-  // collapsed (the component calls renderCurrentMode on reopen).
+  // Whether the panel is showing; nothing renders while it is closed (the
+  // component calls renderCurrentMode when it opens).
   isPanelOpen: () => boolean;
   // Reports the Julia parameter readout ("c = …"), or "" in minimap mode.
   onCoordinates: (text: string) => void;
@@ -100,6 +107,7 @@ class NavigatorEngine {
     // switching back to Julia resumes from it.
     map.on("mousemove", this.handleMouseMove);
     map.on("mouseout", this.handleMouseOut);
+    map.on("move", this.handleMove);
 
     // A pan or zoom moves the fractal: the Julia thumbnail re-derives `c`
     // (which, while the cursor is off the map, is the view center); the
@@ -120,6 +128,7 @@ class NavigatorEngine {
   destroy() {
     this.map.off("mousemove", this.handleMouseMove);
     this.map.off("mouseout", this.handleMouseOut);
+    this.map.off("move", this.handleMove);
     this.map.off(
       "moveend zoomend viewreset load resize",
       this.handleViewChange,
@@ -127,6 +136,12 @@ class NavigatorEngine {
   }
 
   private handleMouseMove = (event: L.LeafletMouseEvent) => {
+    // A tap's imitation mouse events would leave the "cursor" behind on the
+    // tapped spot, with nothing to ever move it off the map.
+    if (lastInputWasTouch()) {
+      this.cursorLatLng = null;
+      return;
+    }
     this.cursorLatLng = event.latlng;
     if (this.mode === "julia") {
       this.scheduleRender();
@@ -136,6 +151,14 @@ class NavigatorEngine {
   private handleMouseOut = () => {
     this.cursorLatLng = null;
     if (this.mode === "julia") {
+      this.scheduleRender();
+    }
+  };
+
+  /** With no cursor on the map, the view center picks the Julia set, so it
+   * follows a drag live. */
+  private handleMove = () => {
+    if (this.mode === "julia" && !this.cursorLatLng) {
       this.scheduleRender();
     }
   };

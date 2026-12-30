@@ -1,27 +1,41 @@
 import type { JSX } from "preact";
-import { AppContext, AppContextValue } from "./AppContext";
+import { AppContext, AppContextValue, useApp } from "./AppContext";
 import { ButtonBar } from "./ButtonBar";
 import { AdjustColorsPanel } from "./panels/AdjustColorsPanel";
 import { ColorMappingPanel } from "./panels/ColorMappingPanel";
 import { ColorPalettePanel } from "./panels/ColorPalettePanel";
+import { GesturesPanel } from "./panels/GesturesPanel";
 import { LocationPanel } from "./panels/LocationPanel";
 import { NavigatorPanel } from "./panels/NavigatorPanel";
 import { PinnedLocationsPanel } from "./panels/PinnedLocationsPanel";
 import { RenderSettingsPanel } from "./panels/RenderSettingsPanel";
 import { ShortcutsPanel } from "./panels/ShortcutsPanel";
-import { AnimateModal, ChangePowerModal, SaveImageModal } from "./modals";
+import {
+  AnimateModal,
+  ChangePowerModal,
+  FileReadyModal,
+  SaveImageModal,
+} from "./modals";
 
 function Sidebar(): JSX.Element {
+  const { ui } = useApp();
+
   return (
-    <div id="inputsWrapper" class="overlay">
-      <ShortcutsPanel />
-      <RenderSettingsPanel />
-      <ColorPalettePanel />
-      <ColorMappingPanel />
-      <AdjustColorsPanel />
-      <NavigatorPanel />
-      <PinnedLocationsPanel />
-      <LocationPanel />
+    <div
+      id="inputsWrapper"
+      class={`overlay${ui.compactPanel.value === "settings" ? " open" : ""}`}
+    >
+      <div class="panels" id="panels">
+        <ShortcutsPanel />
+        <RenderSettingsPanel />
+        <ColorPalettePanel />
+        <ColorMappingPanel />
+        <AdjustColorsPanel />
+        <NavigatorPanel />
+        <PinnedLocationsPanel />
+        <LocationPanel />
+        <GesturesPanel />
+      </div>
       <ButtonBar />
     </div>
   );
@@ -37,6 +51,7 @@ export function App(context: AppContextValue): JSX.Element {
       <SaveImageModal />
       <AnimateModal />
       <ChangePowerModal />
+      <FileReadyModal />
     </AppContext.Provider>
   );
 }

@@ -1,6 +1,7 @@
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { PinnedLocation } from "../../state/uiState";
+import { copyText } from "../../device";
 import { useApp } from "../AppContext";
 import { CopyIcon, PencilIcon, PinIcon, TrashIcon } from "../icons";
 import { Panel } from "./Panel";
@@ -68,6 +69,7 @@ function PinnedLocationRow({
 }): JSX.Element {
   const { ui } = useApp();
   const [renaming, setRenaming] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   return (
     <li class="pinned-location">
@@ -110,15 +112,18 @@ function PinnedLocationRow({
         <button
           type="button"
           class="icon-button pinned-location-action"
-          title="Copy link"
-          aria-label="Copy link"
+          title={copied ? "Copied" : "Copy link"}
+          aria-label={copied ? "Copied" : "Copy link"}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
-            navigator.clipboard.writeText(location.url);
+            void copyText(location.url).then((didCopy) => {
+              setCopied(didCopy);
+              window.setTimeout(() => setCopied(false), 1500);
+            });
           }}
         >
-          <CopyIcon />
+          {copied ? "✓" : <CopyIcon />}
         </button>
         <button
           type="button"
@@ -140,17 +145,13 @@ function PinnedLocationRow({
 
 /** The persisted list of share URLs saved via the share button. Each row
  * navigates to its share URL when clicked and reveals rename/copy/delete
- * buttons on hover. */
+ * buttons on hover, or always where nothing can hover. */
 export function PinnedLocationsPanel(): JSX.Element {
   const { ui } = useApp();
   const locations = ui.pinnedLocations.value;
 
   return (
-    <Panel
-      id="pinnedLocations"
-      class="mobile-hidden"
-      summary={<span>Pinned locations</span>}
-    >
+    <Panel id="pinnedLocations" summary={<span>Pinned locations</span>}>
       <p
         class="secondary"
         id="pinnedLocationsEmpty"

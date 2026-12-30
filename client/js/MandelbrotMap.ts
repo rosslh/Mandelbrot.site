@@ -170,6 +170,10 @@ class MandelbrotMap extends L.Map {
       attributionControl: false,
       maxZoom: 60,
       zoomAnimationThreshold: 60,
+      // Leaflet's stand-in for taps and long presses, from before mobile
+      // Safari sent its own clicks. It would double them now, and
+      // PointTooltip handles long presses.
+      tap: false,
       center: [0, 0],
     });
 

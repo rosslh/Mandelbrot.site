@@ -2,13 +2,13 @@ import { render } from "preact";
 import { firstTileRenderedEvent } from "../MandelbrotLayer";
 import MandelbrotMap from "../MandelbrotMap";
 import { defaultConfig, parseShareParams } from "../config";
+import { isCompactLayout } from "../device";
 import { createConfigStore } from "../state/configStore";
 import { loadRenderer, persistRenderer } from "../state/gpuPreference";
 import { createUiState } from "../state/uiState";
 import { App } from "./App";
 
 const MAP_HTML_ID = "leaflet";
-const SMALL_SCREEN_WIDTH_PX = 800;
 
 /** Boots the fractal app: settings store (seeded from any share URL), map
  * engine, then the Preact UI. No-op on pages without the map container
@@ -19,7 +19,7 @@ export async function bootstrapApp(): Promise<void> {
     return;
   }
 
-  const initialZoom = window.innerWidth <= SMALL_SCREEN_WIDTH_PX ? 2 : 3;
+  const initialZoom = isCompactLayout() ? 2 : 3;
   const initialConfig = { ...defaultConfig, zoom: initialZoom };
 
   // Parse any share-URL parameters into the settings store before the map is

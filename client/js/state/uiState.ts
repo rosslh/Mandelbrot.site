@@ -5,14 +5,12 @@
 // they replace, so state saved before the Preact migration survives it.
 
 import { effect, Signal, signal } from "@preact/signals";
-import throttle from "lodash/throttle";
 import type { NumberSpec } from "../config";
 
 const DETAILS_STATE_STORAGE_KEY = "mandelbrot-details-state";
 const PINNED_LOCATIONS_STORAGE_KEY = "mandelbrot-pinned-locations";
 const NAVIGATOR_MODE_STORAGE_KEY = "mandelbrot-julia-panel-mode";
 const OPTIMIZE_IMAGE_STORAGE_KEY = "mandelbrot-optimize-image";
-const SMALL_SCREEN_WIDTH_PX = 800;
 
 // The sidebar's <details> panels and whether each starts open, matching the
 // `open` attributes the panels historically carried in index.html. Panel ids
@@ -27,6 +25,7 @@ export const PANEL_DEFAULT_OPEN: Record<string, boolean> = {
   juliaSet: false,
   pinnedLocations: false,
   coordinates: false,
+  gestures: true,
 };
 
 export type PinnedLocation = {
@@ -37,6 +36,9 @@ export type PinnedLocation = {
   // Optional user-given name; rows without one are labeled by their date.
   name?: string;
 };
+
+// The panel open from the compact layout's toolbar, if any.
+export type CompactPanel = "settings" | "about" | null;
 
 export type NavigatorMode = "minimap" | "julia";
 
@@ -54,6 +56,7 @@ export type UiState = {
   navigatorMode: Signal<NavigatorMode>;
   optimizeImage: Signal<boolean>;
   isFullscreen: Signal<boolean>;
+  compactPanel: Signal<CompactPanel>;
   changePowerRequest: Signal<ChangePowerRequest | null>;
   saveImageModalOpen: Signal<boolean>;
   animateModalOpen: Signal<boolean>;
@@ -139,6 +142,7 @@ export function createUiState(): UiState {
     localStorage.getItem(OPTIMIZE_IMAGE_STORAGE_KEY) === "true",
   );
   const isFullscreen = signal(Boolean(document.fullscreenElement));
+  const compactPanel = signal<CompactPanel>(null);
   const changePowerRequest = signal<ChangePowerRequest | null>(null);
   const saveImageModalOpen = signal(false);
   const animateModalOpen = signal(false);
@@ -157,6 +161,14 @@ export function createUiState(): UiState {
     persist(OPTIMIZE_IMAGE_STORAGE_KEY, JSON.stringify(optimizeImage.value)),
   );
 
+  // The site's links are static HTML, outside the UI tree.
+  effect(() => {
+    document.body.classList.toggle(
+      "show-about",
+      compactPanel.value === "about",
+    );
+  });
+
   document.addEventListener("fullscreenchange", () => {
     isFullscreen.value = Boolean(document.fullscreenElement);
   });
@@ -168,26 +180,13 @@ export function createUiState(): UiState {
     detailsOpen.value = { ...detailsOpen.value, [id]: open };
   };
 
-  // Sidebar space is tight on small screens, so the render settings panel —
-  // the one with the controls that matter most — is forced open there, on
-  // load and whenever a resize crosses the breakpoint.
-  const forceRenderSettingsOpenOnSmallScreens = () => {
-    if (window.innerWidth <= SMALL_SCREEN_WIDTH_PX) {
-      setPanelOpen("renderSettings", true);
-    }
-  };
-  forceRenderSettingsOpenOnSmallScreens();
-  window.addEventListener(
-    "resize",
-    throttle(forceRenderSettingsOpenOnSmallScreens, 250),
-  );
-
   return {
     detailsOpen,
     pinnedLocations,
     navigatorMode,
     optimizeImage,
     isFullscreen,
+    compactPanel,
     changePowerRequest,
     saveImageModalOpen,
     animateModalOpen,

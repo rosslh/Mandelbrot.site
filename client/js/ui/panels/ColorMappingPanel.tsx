@@ -6,14 +6,14 @@ import { resetSpec, settingSpec } from "../../state/settingsController";
 import { useApp } from "../AppContext";
 import PaletteHistogramRenderer from "../PaletteHistogramRenderer";
 import { SettingCheckbox, SettingSelect, SettingSliderInput } from "../inputs";
-import { Panel, ResetButton } from "./Panel";
+import { HelpLabel, Panel, ResetButton } from "./Panel";
 
 /** The palette-range histogram (issue #49). The markup lives here; the
  * canvas painting, throttled pixel scans, and pointer-capture marker
  * dragging stay imperative in PaletteHistogramRenderer, wired up through
  * refs. */
 function PaletteHistogramPanel(): JSX.Element {
-  const { map, ui } = useApp();
+  const { map } = useApp();
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -39,7 +39,12 @@ function PaletteHistogramPanel(): JSX.Element {
     });
     rendererRef.current = renderer;
     map.paletteHistogram = renderer;
+    // Catches up on a size that was 0 while the panel, or in the compact
+    // layout the whole settings sheet, was closed.
+    const resizeObserver = new ResizeObserver(() => renderer.update());
+    resizeObserver.observe(canvasRef.current!);
     return () => {
+      resizeObserver.disconnect();
       if (map.paletteHistogram === renderer) {
         map.paletteHistogram = null;
       }
@@ -62,14 +67,6 @@ function PaletteHistogramPanel(): JSX.Element {
     rendererRef.current?.update();
   });
 
-  // The panel expanding is a chance to catch up on a size that was 0 while
-  // collapsed.
-  useSignalEffect(() => {
-    if (ui.detailsOpen.value["paletteRange"]) {
-      rendererRef.current?.update();
-    }
-  });
-
   return (
     <div id="paletteHistogram" ref={containerRef}>
       <div id="paletteHistogramCanvasWrap" ref={canvasWrapRef}>
@@ -86,6 +83,9 @@ function PaletteHistogramPanel(): JSX.Element {
           hidden
         ></div>
       </div>
+      <p class="help-text secondary touch-only">
+        Drag the red markers to set the palette range.
+      </p>
       <dl id="paletteHistogramStats" ref={statsListRef}>
         <div>
           <dt>Min</dt>
@@ -132,7 +132,6 @@ export function ColorMappingPanel(): JSX.Element {
   return (
     <Panel
       id="paletteRange"
-      class="mobile-hidden"
       summary={
         <>
           <span>Color mapping</span>
@@ -144,12 +143,12 @@ export function ColorMappingPanel(): JSX.Element {
       }
     >
       <div class="input-wrapper">
-        <label
+        <HelpLabel
           for="coloringMethod"
-          title="How pixels are colored. Standard: escape time. Distance estimate: distance to the set boundary, for a crisp image. Atom domains: the period of the pixel's atom domain on a categorical palette."
+          help="How pixels are colored. Standard: escape time. Distance estimate: distance to the set boundary, for a crisp image. Atom domains: the period of the pixel's atom domain on a categorical palette."
         >
           Coloring method
-        </label>
+        </HelpLabel>
         <SettingSelect
           spec={settingSpec<SelectSpec>("coloringMethod")}
           required
@@ -164,12 +163,12 @@ export function ColorMappingPanel(): JSX.Element {
         <label for="smoothColoring">Smooth coloring</label>
       </div>
       <div class="input-wrapper" hidden={mappingHidden}>
-        <label
+        <HelpLabel
           for="histogramColoring"
-          title="How strongly colors are equalized to the view: at zero, colors spread evenly across the iteration range (the classic linear mapping); at full, each color covers a similar share of the visible pixels — histogram coloring, like Equalize in image editors. In-between positions blend the two."
+          help="How strongly colors are equalized to the view: at zero, colors spread evenly across the iteration range (the classic linear mapping); at full, each color covers a similar share of the visible pixels — histogram coloring, like Equalize in image editors. In-between positions blend the two."
         >
           Histogram coloring
-        </label>
+        </HelpLabel>
         <SettingSliderInput
           spec={settingSpec<SliderSpec>("histogramColoring")}
           min="0"
@@ -180,12 +179,12 @@ export function ColorMappingPanel(): JSX.Element {
       </div>
       <div class="checkbox-wrapper" hidden={mappingHidden}>
         <SettingCheckbox spec={settingSpec<CheckboxSpec>("paletteAutoFit")} />
-        <label
+        <HelpLabel
           for="paletteAutoFit"
-          title="Fit the palette range to the escape times visible in the current view as you pan and zoom. Dragging the histogram markers sets the range by hand and turns this off."
+          help="Fit the palette range to the escape times visible in the current view as you pan and zoom. Dragging the histogram markers sets the range by hand and turns this off."
         >
           Auto-fit range
-        </label>
+        </HelpLabel>
       </div>
       <PaletteHistogramPanel />
     </Panel>

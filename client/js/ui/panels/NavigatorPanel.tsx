@@ -5,9 +5,11 @@ import { useApp } from "../AppContext";
 import NavigatorEngine, {
   NAVIGATOR_CANVAS_LABELS,
   NAVIGATOR_HINTS,
+  NAVIGATOR_TOUCH_HINTS,
 } from "../NavigatorEngine";
 import type { NavigatorMode } from "../../state/uiState";
 import { type ChoiceOption, SegmentedChoice } from "../controls";
+import { useMediaQuery } from "../hooks";
 import { Panel } from "./Panel";
 
 const NAVIGATOR_MODE_OPTIONS: ChoiceOption<NavigatorMode>[] = [
@@ -26,12 +28,15 @@ export function NavigatorPanel(): JSX.Element {
   // in minimap mode.
   const coordinates = useSignal("");
   const mode = ui.navigatorMode.value;
+  const noHover = useMediaQuery("(hover: none)");
 
   useEffect(() => {
     const engine = new NavigatorEngine(map, {
       canvas: canvasRef.current!,
       getMode: () => ui.navigatorMode.peek(),
-      isPanelOpen: () => ui.detailsOpen.peek()["juliaSet"] !== false,
+      // Laid out: the panel is open, and so is the settings sheet that holds
+      // it in the compact layout.
+      isPanelOpen: () => canvasRef.current!.clientWidth > 0,
       onCoordinates: (text) => {
         coordinates.value = text;
       },
@@ -40,7 +45,12 @@ export function NavigatorPanel(): JSX.Element {
     // The map's recolor/re-render appliers notify the panel through this
     // registration, exactly as they notified the old NavigatorPanel class.
     map.navigatorPanel = engine;
+    // Rendering only while the panel shows avoids pool traffic for a closed
+    // one; this renders as soon as it opens, or changes size.
+    const resizeObserver = new ResizeObserver(() => engine.renderCurrentMode());
+    resizeObserver.observe(canvasRef.current!);
     return () => {
+      resizeObserver.disconnect();
       if (map.navigatorPanel === engine) {
         map.navigatorPanel = null;
       }
@@ -55,16 +65,8 @@ export function NavigatorPanel(): JSX.Element {
     engineRef.current?.handleModeChanged();
   });
 
-  // Rendering only when the panel is open avoids pool traffic for a
-  // collapsed panel; opening it renders immediately.
-  useSignalEffect(() => {
-    if (ui.detailsOpen.value["juliaSet"]) {
-      engineRef.current?.renderCurrentMode();
-    }
-  });
-
   return (
-    <Panel id="juliaSet" class="mobile-hidden" summary={<span>Navigator</span>}>
+    <Panel id="juliaSet" summary={<span>Navigator</span>}>
       <SegmentedChoice
         name="navigatorViewMode"
         label="Navigator view"
@@ -75,7 +77,7 @@ export function NavigatorPanel(): JSX.Element {
         }}
       />
       <p class="secondary" id="navigatorHint">
-        {NAVIGATOR_HINTS[mode]}
+        {(noHover ? NAVIGATOR_TOUCH_HINTS : NAVIGATOR_HINTS)[mode]}
       </p>
       <div id="navigatorThumbnail">
         <canvas

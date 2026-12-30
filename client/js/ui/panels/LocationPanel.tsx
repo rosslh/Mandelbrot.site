@@ -16,7 +16,6 @@ export function LocationPanel(): JSX.Element {
   return (
     <Panel
       id="coordinates"
-      class="mobile-hidden"
       summary={
         <>
           <span>Location</span>

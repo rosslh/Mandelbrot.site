@@ -8,7 +8,6 @@ export function AdjustColorsPanel(): JSX.Element {
   return (
     <Panel
       id="adjustColors"
-      class="mobile-hidden"
       summary={
         <>
           <span>Adjust colors</span>

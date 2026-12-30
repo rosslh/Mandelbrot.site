@@ -1,3 +1,5 @@
+@use "media";
+
 // The shared controls every surface is built from. See css/README.md for when
 // to use which. Selectors stay at one class or element so that layout rules in
 // styles.scss can size and place controls without fighting specificity.
@@ -63,6 +65,19 @@ input[type="range"] {
   margin: 0;
 }
 
+@media #{media.$touch} {
+  input[type="checkbox"] {
+    flex-shrink: 0;
+    width: var(--space-24);
+    height: var(--space-24);
+  }
+
+  input[type="range"] {
+    // The whole height takes the drag, not only the thin track.
+    height: var(--control-height);
+  }
+}
+
 // Buttons. A bare <button> is the primary action; the classes below step it
 // down.
 button {
@@ -72,8 +87,11 @@ button {
   background-color: var(--color-accent);
   font-weight: 600;
 
-  &:not(:disabled):hover {
-    background-color: var(--color-accent-hover);
+  // A tap would leave the hover style on until the next tap elsewhere.
+  @media (hover: hover) {
+    &:not(:disabled):hover {
+      background-color: var(--color-accent-hover);
+    }
   }
 }
 
@@ -84,9 +102,11 @@ button {
   border: 1px solid var(--border-control);
   font-weight: normal;
 
-  &:not(:disabled):hover {
-    background-color: var(--surface-hover);
-    border-color: var(--border-control-hover);
+  @media (hover: hover) {
+    &:not(:disabled):hover {
+      background-color: var(--surface-hover);
+      border-color: var(--border-control-hover);
+    }
   }
 }
 
@@ -96,9 +116,22 @@ button {
   background: none;
   font-weight: normal;
 
-  &:not(:disabled):hover {
+  @media (hover: hover) {
+    &:not(:disabled):hover {
+      color: var(--color-text);
+      background-color: var(--surface-hover);
+    }
+  }
+
+  &:not(:disabled):active {
     color: var(--color-text);
     background-color: var(--surface-hover);
+  }
+
+  // Open: the button's panel is showing.
+  &[aria-expanded="true"] {
+    color: var(--color-on-accent);
+    background-color: var(--color-accent);
   }
 }
 
@@ -107,8 +140,8 @@ button {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  width: var(--space-24);
-  height: var(--space-24);
+  width: var(--icon-button-size);
+  height: var(--icon-button-size);
   padding: 0;
   font-size: var(--font-size-md);
 
@@ -118,8 +151,8 @@ button {
 }
 
 .icon-button-large {
-  width: var(--space-32);
-  height: var(--space-32);
+  width: var(--icon-button-size-large);
+  height: var(--icon-button-size-large);
   font-size: var(--font-size-lg);
 }
 
@@ -128,9 +161,52 @@ button {
   align-items: center;
   gap: var(--space-8);
 
+  @media #{media.$touch} {
+    min-height: 40px;
+
+    label {
+      padding: var(--space-8) 0;
+    }
+  }
+
   // `display: flex` would otherwise override the hidden attribute (e.g. the
   // auto-fit checkbox in the fixed-palette coloring methods).
   &[hidden] {
+    display: none;
+  }
+}
+
+// A label whose explanation is a `title` tooltip. Where nothing can hover, a
+// button beside it shows the same text under the row (see <HelpLabel>).
+.label-with-help {
+  display: flex;
+  align-items: center;
+}
+
+.help-button {
+  // Its size is for the finger; it shouldn't make the row taller.
+  margin: -10px 0;
+
+  &[aria-expanded="true"] {
+    color: var(--color-text);
+    background: none;
+  }
+
+  @media not all and #{media.$no-hover} {
+    display: none;
+  }
+}
+
+.help-text {
+  // After the row's field, on a line of its own.
+  order: 1;
+  width: 100%;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.touch-only {
+  @media not all and #{media.$no-hover} {
     display: none;
   }
 }

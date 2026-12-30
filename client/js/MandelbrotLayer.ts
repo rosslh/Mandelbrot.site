@@ -204,9 +204,10 @@ class MandelbrotLayer extends L.GridLayer {
     const bounds = this.getTileRect(tilePosition);
 
     const id =
-      typeof crypto !== "undefined" && crypto
+      // Missing on insecure origins, such as a phone testing a dev server.
+      typeof crypto?.randomUUID === "function"
         ? crypto.randomUUID()
-        : Date.now().toString();
+        : `${Date.now()}-${Math.random()}`;
 
     const tileTask = this._map.pool.queue(async (workerTask) => {
       // The render parameters are read here, when a worker picks the task

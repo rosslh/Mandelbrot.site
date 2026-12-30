@@ -187,3 +187,53 @@ export function TrashIcon(): JSX.Element {
     </svg>
   );
 }
+
+export function SettingsIcon(): JSX.Element {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="1em"
+      height="1em"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+    >
+      <g fill="none" stroke="currentColor" stroke-width="1.5">
+        <path
+          stroke-linecap="round"
+          d="M1.75 4.25h5.5M12.75 4.25h1.5M1.75 11.75h1.5M8.75 11.75h5.5"
+        />
+        <circle cx="10" cy="4.25" r="2" />
+        <circle cx="6" cy="11.75" r="2" />
+      </g>
+    </svg>
+  );
+}
+
+export function InfoIcon(): JSX.Element {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width="1em"
+      height="1em"
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+    >
+      <circle
+        cx="8"
+        cy="8"
+        r="6.75"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+      />
+      <path
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        stroke-linecap="round"
+        d="M8 7.75v3.5"
+      />
+      <circle cx="8" cy="5" r="1" fill="currentColor" />
+    </svg>
+  );
+}

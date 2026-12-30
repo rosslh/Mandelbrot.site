@@ -1,3 +1,4 @@
+@use "media";
 @use "tokens";
 @use "controls";
 
@@ -7,6 +8,12 @@
   left: 0;
   right: 0;
   bottom: 0;
+  // Keeps the map's own layers, whatever their z-index, below the panels.
+  isolation: isolate;
+  // Touch and hold inspects a point; it shouldn't select or open a menu.
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 
 body {
@@ -20,6 +27,9 @@ body {
 html.fractal-root {
   height: 100%;
   width: 100%;
+  // The page never scrolls, so pulling on it shouldn't move or reload it.
+  overflow: hidden;
+  overscroll-behavior: none;
 
   &,
   .leaflet-container {
@@ -68,6 +78,12 @@ html.fractal-root {
     &.leaflet-disabled {
       color: var(--gray-500);
     }
+
+    @media #{media.$touch} {
+      width: 44px;
+      height: 44px;
+      line-height: 44px;
+    }
   }
 }
 
@@ -100,6 +116,10 @@ html.fractal-root {
 
   .leaflet-touch & {
     width: 34px;
+
+    @media #{media.$touch} {
+      width: 46px;
+    }
   }
 
   &.visible {
@@ -176,10 +196,37 @@ html.fractal-root {
   // let it wrap the full-precision (deep-zoom) values instead of overflowing.
   &.pinned {
     white-space: normal;
-    max-width: 320px;
-    padding-right: var(--space-36);
+    box-sizing: border-box;
+    max-width: min(320px, 100vw - 2 * var(--space-8));
+    padding-right: calc(var(--icon-button-size) + var(--space-12));
     word-break: break-all;
     user-select: text;
+    -webkit-user-select: text;
+
+    // Deep coordinates run to hundreds of digits.
+    .point-tooltip-coordinate {
+      max-height: 6em;
+      overflow-y: auto;
+    }
+  }
+
+  // Shown when a finger pinned the tooltip; a mouse has shortcuts for these.
+  .point-tooltip-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-8);
+    margin-top: var(--space-8);
+    // Use the space beneath the copy button too.
+    margin-right: calc(-1 * var(--icon-button-size));
+
+    &[hidden] {
+      display: none;
+    }
+
+    button {
+      flex: 1;
+      white-space: nowrap;
+    }
   }
 }
 
@@ -218,6 +265,23 @@ html.fractal-root {
     #siteLink {
       text-decoration: none;
     }
+
+    ul {
+      display: flex;
+      flex-wrap: wrap;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+
+    li {
+      display: flex;
+    }
+
+    li + li::before {
+      content: "\00b7";
+      margin: 0 var(--space-4);
+    }
   }
 
   #navSpacer {
@@ -243,6 +307,37 @@ html.fractal-root {
   border-width: 0 0 1px 1px;
   border-bottom-left-radius: var(--border-radius-lg);
   flex-direction: column;
+
+  @media #{media.$touch} {
+    min-width: 340px;
+    max-width: 340px;
+  }
+
+  // Only the compact layout needs a box around the panels.
+  .panels {
+    display: contents;
+  }
+
+  #gestures {
+    @media not all and (any-pointer: coarse) {
+      display: none;
+    }
+
+    dl {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: var(--space-8) var(--space-12);
+      margin: 0;
+    }
+
+    dt {
+      color: var(--color-text);
+    }
+
+    dd {
+      margin: 0;
+    }
+  }
 
   #shortcuts {
     .shortcut-hint {
@@ -315,6 +410,8 @@ html.fractal-root {
       }
 
       .reset-button {
+        // Headings are the same height with or without one.
+        margin: calc(-1 * var(--space-8)) 0;
         font-size: var(--font-size-sm);
         visibility: hidden;
 
@@ -361,6 +458,10 @@ datalist {
   > select,
   > .input-stack {
     width: 108px;
+
+    @media #{media.$touch} {
+      width: 136px;
+    }
   }
 
   // A field with its shortcut buttons beneath it.
@@ -375,7 +476,7 @@ datalist {
 
     > button {
       flex: 1;
-      height: var(--space-24);
+      height: var(--icon-button-size);
       padding: 0;
     }
   }
@@ -485,6 +586,11 @@ datalist {
     display: block;
     width: 100%;
     height: 64px;
+
+    @media #{media.$touch} {
+      height: 88px;
+    }
+
     background-color: var(--surface-control);
     border: 1px solid var(--border-control);
     border-radius: var(--border-radius);
@@ -624,7 +730,7 @@ datalist {
   .pinned-location-rename-input {
     flex: 1 1 auto;
     min-width: 0;
-    height: var(--space-24);
+    height: var(--icon-button-size);
     padding: 0 var(--space-4);
   }
 
@@ -642,7 +748,7 @@ datalist {
     }
   }
 
-  @media (pointer: coarse) {
+  @media #{media.$no-hover} {
     .pinned-location-actions {
       visibility: visible;
     }
@@ -689,7 +795,9 @@ datalist {
 }
 
 .form-modal {
-  --control-height: var(--space-32);
+  @media not all and #{media.$touch} {
+    --control-height: var(--space-32);
+  }
 
   box-sizing: border-box;
   width: 460px;
@@ -716,6 +824,10 @@ datalist {
     font-weight: 600;
   }
 
+  h2:focus {
+    outline: none;
+  }
+
   p {
     line-height: 1.4;
   }
@@ -729,6 +841,18 @@ datalist {
 
   input[type="number"] {
     width: 88px;
+  }
+
+  @media #{media.$compact} {
+    max-height: calc(100% - 2 * var(--space-16));
+
+    form {
+      padding: var(--space-16) var(--space-16) 0;
+    }
+
+    .submit-or-cancel {
+      padding-bottom: var(--space-16);
+    }
   }
 }
 
@@ -763,6 +887,11 @@ datalist {
   .checkbox-wrapper {
     width: 100%;
     min-height: 28px;
+  }
+
+  // Too narrow for a column of labels.
+  @media (max-width: 480px) {
+    grid-template-columns: 1fr;
   }
 }
 
@@ -803,10 +932,6 @@ datalist {
   }
 }
 
-button#exitFullScreen {
-  display: none;
-}
-
 .overlay,
 .overlay *,
 button,
@@ -815,41 +940,136 @@ input {
   touch-action: manipulation;
 }
 
-@media (max-width: 800px) {
-  .mobile-hidden {
+// Sideways drags move the slider; the panel still scrolls up and down.
+.overlay input[type="range"] {
+  touch-action: pan-y;
+}
+
+// The compact layout: everything lives in a toolbar at the bottom, and the
+// panels open from it, over the lower half of the screen, so the fractal stays
+// in view while its settings change. Phones on their side dock it at the right.
+@media #{media.$compact} {
+  .compact-hidden {
     display: none !important;
   }
 
   #inputsWrapper {
-    padding-top: var(--space-8);
+    box-sizing: border-box;
+    inset: auto 0 0;
+    min-width: 0;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom)
+      env(safe-area-inset-left);
+    border-width: 1px 0 0;
+    border-radius: 0;
 
-    details {
-      border-top: none;
+    .panels {
+      display: none;
+      box-sizing: border-box;
+      max-height: 45vh;
+      max-height: 45dvh;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      padding: 0 var(--space-16);
+      border-bottom: 1px solid var(--border-surface);
+    }
 
-      .details-content {
-        padding-bottom: var(--space-8);
+    &.open .panels {
+      display: block;
+    }
+
+    details summary {
+      min-height: 48px;
+    }
+  }
+
+  .button-wrapper {
+    box-sizing: border-box;
+    height: var(--toolbar-height);
+    padding: 0 var(--space-4);
+    border-top: none;
+    justify-content: space-around;
+  }
+
+  #navigation {
+    box-sizing: border-box;
+    display: none;
+    right: 0;
+    bottom: calc(env(safe-area-inset-bottom) + var(--toolbar-height) + 1px);
+    left: 0;
+    padding: var(--space-16);
+    border-width: 1px 0 0;
+    border-radius: 0;
+    flex-direction: column;
+
+    #navSpacer {
+      display: none;
+    }
+
+    .nav-links {
+      flex-direction: column;
+      width: 100%;
+
+      .nav-heading {
+        color: var(--color-text-subtle);
+        font-size: var(--font-size-xs);
+      }
+
+      ul {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        column-gap: var(--space-16);
+      }
+
+      li + li::before {
+        content: none;
+      }
+
+      li a {
+        display: flex;
+        align-items: center;
+        min-height: 44px;
       }
     }
   }
 
-  .overlay {
-    &,
-    * {
-      font-size: var(--font-size-md) !important;
+  body.show-about #navigation {
+    display: flex;
+  }
+}
+
+@media #{media.$compact-landscape} {
+  #inputsWrapper,
+  #navigation {
+    left: auto;
+    width: calc(340px + env(safe-area-inset-right));
+    border-left-width: 1px;
+    border-top-left-radius: var(--border-radius-lg);
+  }
+
+  #inputsWrapper {
+    padding-left: 0;
+
+    .panels {
+      max-height: calc(
+        100vh - var(--toolbar-height) - env(safe-area-inset-bottom) - 1px
+      );
+      max-height: calc(
+        100dvh - var(--toolbar-height) - env(safe-area-inset-bottom) - 1px
+      );
     }
   }
 
   #navigation {
-    // Spans the full width here, so there is no free corner to round.
-    border-radius: 0;
-
-    .nav-heading {
-      font-size: var(--font-size-md);
-    }
+    padding-right: calc(env(safe-area-inset-right) + var(--space-16));
   }
+}
 
-  .secondary {
-    font-size: var(--font-size-sm) !important;
+@media #{media.$full} {
+  .compact-only {
+    display: none !important;
   }
 }
 
@@ -864,59 +1084,66 @@ input {
   }
 }
 
-@media (min-width: 801px) {
-  body.hide-overlays {
-    .overlay {
-      min-width: unset;
+body.hide-overlays {
+  .overlay {
+    min-width: unset;
+  }
+
+  #inputsWrapper {
+    left: auto;
+    width: auto;
+    min-width: unset;
+    border-bottom-left-radius: var(--border-radius-lg);
+
+    > *:not(.button-wrapper) {
+      display: none !important;
     }
 
-    #inputsWrapper {
-      min-width: unset;
+    .button-wrapper {
+      border-top: none;
 
-      > *:not(.button-wrapper) {
+      > button:not(#showControls) {
         display: none !important;
       }
 
-      .button-wrapper {
-        border-top: none;
-
-        > button:not(#showControls) {
-          display: none !important;
-        }
-
-        > button#hideControls {
-          display: none !important;
-        }
-
-        > button#showControls {
-          display: inline-flex;
-        }
+      > button#showControls {
+        display: inline-flex;
       }
     }
 
-    #attribution {
-      display: none;
+    @media #{media.$compact} {
+      border-left-width: 1px;
+      border-top-left-radius: var(--border-radius-lg);
+      border-bottom-left-radius: 0;
     }
+  }
 
-    #navigation {
-      display: none;
-    }
+  #attribution,
+  #navigation,
+  .leaflet-control-zoom {
+    display: none;
+  }
 
-    .leaflet-control-zoom {
-      display: none;
-    }
-
-    .tile-loading-spinner {
-      display: none !important;
-    }
+  .tile-loading-spinner {
+    display: none !important;
   }
 }
 
 // Articles and the privacy policy
 
 .blog-post-root {
-  background: #1e0a30 url("https://mandelbrot.site/static/blog-background.png")
-    center / cover fixed !important;
+  background: #1e0a30;
+
+  // A fixed layer rather than a fixed background, which iOS stretches over the
+  // whole length of the article.
+  &::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: url("https://mandelbrot.site/static/blog-background.png") center /
+      cover;
+  }
 
   .blog-post {
     display: flex;
@@ -1017,30 +1244,76 @@ input {
   }
 }
 
-@media (max-width: 800px) {
-  .blog-post-root {
-    .blog-post {
-      display: block;
-
-      nav {
-        border-right: none;
-        border-bottom: 1px solid var(--border-surface);
-      }
-
-      main {
-        overflow-y: visible !important;
-        max-height: unset !important;
-      }
-    }
+@media #{media.$full} {
+  .blog-post-root .blog-post nav {
+    height: 100vh;
   }
 }
 
-@media (min-width: 801px) {
-  .blog-post-root {
-    .blog-post {
-      nav {
-        height: 100vh;
+// One column: the way back to the fractal, the article, then the other topics.
+@media #{media.$compact} {
+  .blog-post-root .blog-post {
+    flex-direction: column;
+    gap: 0;
+
+    nav {
+      display: contents;
+
+      > * {
+        order: 1;
       }
+
+      .site-name {
+        display: none;
+      }
+
+      > .nav-item {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        order: 0;
+        padding: calc(env(safe-area-inset-top) + var(--space-12))
+          calc(env(safe-area-inset-right) + var(--space-16)) var(--space-12)
+          calc(env(safe-area-inset-left) + var(--space-16));
+        background: var(--surface-dialog);
+        border-bottom: 1px solid var(--border-surface);
+        border-radius: 0;
+      }
+
+      .nav-section {
+        margin: 0;
+        padding: var(--space-24)
+          calc(env(safe-area-inset-right) + var(--space-16)) var(--space-8)
+          calc(env(safe-area-inset-left) + var(--space-16));
+        background: var(--surface-panel);
+        border-top: 1px solid var(--border-surface);
+      }
+
+      ul {
+        padding: 0 calc(env(safe-area-inset-right) + var(--space-8))
+          var(--space-16) calc(env(safe-area-inset-left) + var(--space-8));
+        background: var(--surface-panel);
+      }
+
+      ul .nav-item {
+        padding: var(--space-12) var(--space-8);
+      }
+
+      .nav-badges {
+        padding: 0 calc(env(safe-area-inset-right) + var(--space-16))
+          calc(env(safe-area-inset-bottom) + var(--space-24))
+          calc(env(safe-area-inset-left) + var(--space-16));
+        background: var(--surface-panel);
+      }
+    }
+
+    main {
+      max-height: none;
+      padding: var(--space-16)
+        calc(env(safe-area-inset-right) + var(--space-16)) 0
+        calc(env(safe-area-inset-left) + var(--space-16));
+      overflow-y: visible;
+      overflow-wrap: break-word;
     }
   }
 }

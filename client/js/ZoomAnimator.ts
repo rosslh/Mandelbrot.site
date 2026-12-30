@@ -1,4 +1,4 @@
-import { saveAs } from "file-saver";
+import { deliverFile } from "./fileDelivery";
 import type MandelbrotMap from "./MandelbrotMap";
 import { fittedCdfForRender, fittedRangeForRender } from "./TileCache";
 import {
@@ -296,7 +296,7 @@ class ZoomAnimator {
       );
 
       const extension = mime.startsWith("video/mp4") ? "mp4" : "webm";
-      saveAs(blob, this.buildFilename(extension, config));
+      deliverFile(blob, this.buildFilename(extension, config));
     } finally {
       for (const frame of frames) {
         frame?.close();

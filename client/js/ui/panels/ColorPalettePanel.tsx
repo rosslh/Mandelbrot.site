@@ -7,13 +7,12 @@ import {
   SettingSelect,
   SettingSliderInput,
 } from "../inputs";
-import { Panel, ResetButton } from "./Panel";
+import { HelpLabel, Panel, ResetButton } from "./Panel";
 
 export function ColorPalettePanel(): JSX.Element {
   return (
     <Panel
       id="colorPalette"
-      class="mobile-hidden"
       summary={
         <>
           <label for="palette">Color palette</label>
@@ -78,12 +77,12 @@ export function ColorPalettePanel(): JSX.Element {
         </SettingSelect>
       </div>
       <div class="input-wrapper">
-        <label
+        <HelpLabel
           for="colorDensity"
-          title="How many times the palette repeats across the palette range. Non-cyclical palettes alternate direction on each repeat so the colors stay seamless."
+          help="How many times the palette repeats across the palette range. Non-cyclical palettes alternate direction on each repeat so the colors stay seamless."
         >
           Color density
-        </label>
+        </HelpLabel>
         <SettingNumberInput
           spec={settingSpec<NumberSpec>("colorDensity")}
           min="1"
@@ -92,12 +91,12 @@ export function ColorPalettePanel(): JSX.Element {
         />
       </div>
       <div class="input-wrapper">
-        <label
+        <HelpLabel
           for="paletteOffset"
-          title="Slides the palette along the range, choosing which color the range starts on. With a color density of two or more (or a cyclical palette) the pattern glides seamlessly; a single pass wraps instead, showing a seam where the palette's ends meet. Every color stays in use either way."
+          help="Slides the palette along the range, choosing which color the range starts on. With a color density of two or more (or a cyclical palette) the pattern glides seamlessly; a single pass wraps instead, showing a seam where the palette's ends meet. Every color stays in use either way."
         >
           Palette offset
-        </label>
+        </HelpLabel>
         <SettingSliderInput
           spec={settingSpec<SliderSpec>("paletteOffset")}
           min="0"

@@ -1,3 +1,5 @@
+@use "media";
+
 // Design tokens. The gray ramp and the scales are the raw values; components
 // use the roles below them, so a role can change in one place.
 :root {
@@ -67,8 +69,30 @@
 
   // Height of buttons and fields. Dialogs raise it (see .form-modal).
   --control-height: 28px;
+  --icon-button-size: 24px;
+  --icon-button-size-large: 32px;
+
+  // The bar the compact layout docks at the bottom of the screen.
+  --toolbar-height: 52px;
 
   // Z-index
   --z-index-overlay: 2000;
   --z-index-modal: 3000;
+}
+
+// Phones get larger text, and fields at 16px: iOS zooms the page into a
+// focused field with smaller text.
+@media #{media.$compact}, #{media.$touch} {
+  :root {
+    --font-size-xs: 14px;
+    --font-size-sm: 16px;
+  }
+}
+
+@media #{media.$touch} {
+  :root {
+    --control-height: 44px;
+    --icon-button-size: 40px;
+    --icon-button-size-large: 44px;
+  }
 }

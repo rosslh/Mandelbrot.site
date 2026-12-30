@@ -1,7 +1,9 @@
 import * as L from "leaflet";
 import throttle from "lodash/throttle";
 import type MandelbrotMap from "./MandelbrotMap";
+import { copyText, lastInputWasTouch } from "./device";
 import { displayDigitsForZoom } from "./highPrecision";
+import { addLongPressListener } from "./longPress";
 
 const LOG10_2 = Math.log10(2);
 
@@ -104,7 +106,10 @@ function formatDistance(value: number): string {
  * Clicking while inspecting pins the tooltip in place (issue #40): the pinned
  * copy stops following the cursor, swaps in the full-precision coordinates
  * (the hovering readout trims sub-pixel guard digits for legibility), and
- * exposes a copy button. Escape or a click elsewhere dismisses it. */
+ * exposes a copy button. Escape or a click elsewhere dismisses it.
+ *
+ * On a touchscreen, touch and hold goes straight to the pinned tooltip, which
+ * then also offers what the alt-click shortcuts do. */
 class PointTooltip {
   private map: MandelbrotMap;
   private element: HTMLDivElement;
@@ -115,6 +120,7 @@ class PointTooltip {
   private distanceElement: HTMLDivElement;
   private periodElement: HTMLDivElement;
   private copyButton: HTMLButtonElement;
+  private touchActions: HTMLDivElement;
   // The most recent mouse position over the map, so pressing ctrl shows the
   // tooltip without waiting for the next mousemove. Null while the cursor
   // is off the map.
@@ -125,7 +131,7 @@ class PointTooltip {
   // Set once the tooltip is pinned: it stays put and stops tracking the
   // cursor until dismissed. Holds the full-precision coordinates that the
   // copy button writes to the clipboard.
-  private pinned: { re: string; im: string } | null = null;
+  private pinned: { re: string; im: string; latLng: L.LatLng } | null = null;
 
   constructor(map: MandelbrotMap) {
     this.map = map;
@@ -135,6 +141,8 @@ class PointTooltip {
     this.element.hidden = true;
     this.reElement = document.createElement("div");
     this.imElement = document.createElement("div");
+    this.reElement.className = "point-tooltip-coordinate";
+    this.imElement.className = "point-tooltip-coordinate";
     this.offsetElement = document.createElement("div");
     this.offsetElement.className = "point-tooltip-offset";
     this.escapeTimeElement = document.createElement("div");
@@ -151,8 +159,31 @@ class PointTooltip {
       // Keep this click from reaching the map's click handler, which would
       // otherwise unpin the tooltip we're copying from.
       event.stopPropagation();
-      this.copyPinnedCoordinates();
+      void this.copyPinnedCoordinates();
     };
+    this.touchActions = document.createElement("div");
+    this.touchActions.className = "point-tooltip-actions";
+    this.touchActions.hidden = true;
+    this.touchActions.append(
+      this.createTouchAction("Center point", (latLng) =>
+        map.setView(latLng, map.getZoom()),
+      ),
+      this.createTouchAction("Center minibrot", (latLng) =>
+        map.centerOnMinibrot(latLng),
+      ),
+    );
+    // A finger on the tooltip scrolls or taps it; the map beneath shouldn't
+    // take it for a drag, a tap or a hold.
+    this.element.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "touch") {
+        event.stopPropagation();
+      }
+    });
+    this.element.addEventListener("click", (event) => {
+      if (lastInputWasTouch()) {
+        event.stopPropagation();
+      }
+    });
 
     this.element.append(
       this.copyButton,
@@ -162,10 +193,21 @@ class PointTooltip {
       this.escapeTimeElement,
       this.distanceElement,
       this.periodElement,
+      this.touchActions,
     );
     map.getContainer().appendChild(this.element);
 
+    addLongPressListener(map, (containerPoint, latLng) => {
+      this.unpin();
+      this.show(containerPoint, latLng);
+      this.touchActions.hidden = false;
+      this.pin(containerPoint, latLng);
+    });
+
     map.on("mousemove", (event: L.LeafletMouseEvent) => {
+      if (lastInputWasTouch()) {
+        return;
+      }
       this.lastMouse = {
         containerPoint: event.containerPoint,
         latLng: event.latlng,
@@ -200,7 +242,7 @@ class PointTooltip {
     // The view geometry under the cursor is about to change; the next
     // mousemove re-shows the tooltip with fresh values. A pan or zoom also
     // strands a pinned tooltip on the wrong point, so drop it.
-    map.on("movestart zoomstart", () => {
+    map.on("movestart zoomstart resize", () => {
       this.unpin();
       this.hide();
     });
@@ -241,7 +283,7 @@ class PointTooltip {
    * reveals the copy button. */
   private pin(containerPoint: L.Point, latLng: L.LatLng) {
     const { re, im } = this.map.coordinatesAtLatLng(latLng);
-    this.pinned = { re, im };
+    this.pinned = { re, im, latLng };
     this.reElement.textContent = `Re: ${re}`;
     this.imElement.textContent = `Im: ${im}`;
     this.copyButton.hidden = false;
@@ -259,22 +301,39 @@ class PointTooltip {
     this.pinned = null;
     this.copyButton.hidden = true;
     this.copyButton.title = "Copy coordinates";
+    this.copyButton.innerHTML = COPY_ICON;
+    this.touchActions.hidden = true;
     this.element.classList.remove("pinned");
     this.element.style.pointerEvents = "";
   }
 
-  private copyPinnedCoordinates() {
+  private createTouchAction(
+    label: string,
+    act: (latLng: L.LatLng) => void,
+  ): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "button-secondary";
+    button.textContent = label;
+    button.onclick = () => {
+      const latLng = this.pinned?.latLng;
+      this.unpin();
+      this.hide();
+      if (latLng) {
+        act(latLng);
+      }
+    };
+    return button;
+  }
+
+  private async copyPinnedCoordinates() {
     if (!this.pinned) {
       return;
     }
-    navigator.clipboard
-      .writeText(`${this.pinned.re}, ${this.pinned.im}`)
-      .then(() => {
-        this.copyButton.title = "Copied!";
-      })
-      .catch(() => {
-        // Clipboard access can be denied; leave the button as-is.
-      });
+    if (await copyText(`${this.pinned.re}, ${this.pinned.im}`)) {
+      this.copyButton.title = "Copied!";
+      this.copyButton.textContent = "✓";
+    }
   }
 
   private show(containerPoint: L.Point, latLng: L.LatLng) {

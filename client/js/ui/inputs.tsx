@@ -33,6 +33,16 @@ import { useSyncedInput } from "./hooks";
 const TYPED_INPUT_DEBOUNCE_MS = 1000;
 const SLIDER_DEBOUNCE_MS = 300;
 
+// Coordinates can be negative and magnifications can have an exponent, and the
+// iPhone's numeric keypads have neither a minus sign nor an "e".
+const FREE_TEXT_NUMBER = {
+  inputMode: "text",
+  autocomplete: "off",
+  autocapitalize: "off",
+  autocorrect: "off",
+  spellcheck: false,
+} as const;
+
 type InputExtras = Omit<
   JSX.IntrinsicElements["input"],
   "id" | "name" | "type" | "value" | "onInput" | "onChange" | "checked"
@@ -75,6 +85,7 @@ export function SettingNumberInput({
   return (
     <input
       type="number"
+      inputMode={spec.allowFraction ? "decimal" : "numeric"}
       required
       id={spec.key}
       name={spec.key}
@@ -101,7 +112,7 @@ export function CoordinateInput({
   return (
     <input
       type="text"
-      inputMode="decimal"
+      {...FREE_TEXT_NUMBER}
       required
       id={spec.key}
       name={spec.key}
@@ -129,7 +140,7 @@ export function MagnificationInput({
   return (
     <input
       type="text"
-      inputMode="decimal"
+      {...FREE_TEXT_NUMBER}
       required
       id={spec.key}
       name={spec.key}

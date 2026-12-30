@@ -1,4 +1,5 @@
-import { saveAs } from "file-saver";
+import { releaseCanvas } from "./device";
+import { deliverFile } from "./fileDelivery";
 import type MandelbrotMap from "./MandelbrotMap";
 import {
   buildShareParams,
@@ -272,7 +273,7 @@ class ImageSaver {
     const truncate = (value: string) =>
       value.length > 24 ? value.slice(0, 24) : value;
 
-    saveAs(
+    deliverFile(
       blob,
       `mandelbrot${Date.now()}_r${truncate(config.re)}_im${truncate(
         config.im,
@@ -407,6 +408,7 @@ class ImageSaver {
     imageCanvases.forEach((canvas) => {
       ctx.drawImage(canvas, xOffset, 0);
       xOffset += canvas.width;
+      releaseCanvas(canvas);
     });
 
     return finalCanvas;
@@ -452,15 +454,15 @@ class ImageSaver {
     optimize: boolean,
     onStartOptimizing?: () => void,
   ): Promise<void> {
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      console.error("Could not get canvas context for saving image");
-      return;
+    const png = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/png"),
+    );
+    releaseCanvas(canvas);
+    if (!png) {
+      throw new Error("The browser could not encode an image this large.");
     }
-    const dataUrl = canvas.toDataURL("image/png");
-    const response = await fetch(dataUrl);
     const rawPngBuffer = this.embedViewMetadata(
-      await response.arrayBuffer(),
+      await png.arrayBuffer(),
       config,
     );
 
@@ -483,7 +485,7 @@ class ImageSaver {
     const truncate = (value: string) =>
       value.length > 24 ? value.slice(0, 24) : value;
 
-    saveAs(
+    deliverFile(
       blob,
       `mandelbrot${Date.now()}_r${truncate(config.re)}_im${truncate(
         config.im,

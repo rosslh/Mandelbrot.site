@@ -1,5 +1,7 @@
 import type { ComponentChildren, JSX } from "preact";
+import { useState } from "preact/hooks";
 import { useApp } from "../AppContext";
+import { InfoIcon } from "../icons";
 import { PANEL_DEFAULT_OPEN } from "../../state/uiState";
 import {
   isResetVisible,
@@ -13,14 +15,10 @@ import {
  * find-in-page toggles persist too. */
 export function Panel({
   id,
-  class: className,
-  summaryClass,
   summary,
   children,
 }: {
   id: string;
-  class?: string;
-  summaryClass?: string;
   summary: ComponentChildren;
   children: ComponentChildren;
 }): JSX.Element {
@@ -30,13 +28,52 @@ export function Panel({
   return (
     <details
       id={id}
-      class={className}
       open={open}
       onToggle={(event) => ui.setPanelOpen(id, event.currentTarget.open)}
     >
-      <summary class={summaryClass}>{summary}</summary>
+      <summary>{summary}</summary>
       <div class="details-content">{children}</div>
     </details>
+  );
+}
+
+/** A setting's label. Its explanation is a tooltip, or, where nothing can
+ * hover, opens beneath the setting from a button beside the label. */
+export function HelpLabel({
+  for: htmlFor,
+  help,
+  children,
+}: {
+  for: string;
+  help: string;
+  children: ComponentChildren;
+}): JSX.Element {
+  const [open, setOpen] = useState(false);
+  const helpId = `${htmlFor}Help`;
+
+  return (
+    <>
+      <span class="label-with-help">
+        <label for={htmlFor} title={help}>
+          {children}
+        </label>
+        <button
+          type="button"
+          class="icon-button help-button"
+          aria-label="Explain this setting"
+          aria-expanded={open}
+          aria-controls={helpId}
+          onClick={() => setOpen(!open)}
+        >
+          <InfoIcon />
+        </button>
+      </span>
+      {open && (
+        <p id={helpId} class="help-text secondary touch-only">
+          {help}
+        </p>
+      )}
+    </>
   );
 }
 

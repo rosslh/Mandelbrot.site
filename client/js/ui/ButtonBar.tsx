@@ -1,14 +1,18 @@
 import type { JSX } from "preact";
 import { canRecordAnimation } from "../ZoomAnimator";
 import { logEvent } from "../analytics";
+import { canShareLinks, copyText, openShareSheet } from "../device";
+import type { CompactPanel } from "../state/uiState";
 import { useApp } from "./AppContext";
 import {
   AnimateIcon,
   ExitFullscreenIcon,
   FullscreenIcon,
   HideIcon,
+  InfoIcon,
   PinIcon,
   SaveIcon,
+  SettingsIcon,
   ShowIcon,
 } from "./icons";
 
@@ -16,7 +20,9 @@ function toggleFullScreen() {
   if (document.fullscreenElement) {
     document.exitFullscreen();
   } else {
-    document.body.requestFullscreen();
+    document.body.requestFullscreen().catch((error: unknown) => {
+      console.warn("Full screen was refused:", error);
+    });
   }
 }
 
@@ -28,20 +34,45 @@ export function ButtonBar(): JSX.Element {
   // feature's button disappears entirely on such browsers.
   const canSaveImage = typeof Blob !== "undefined";
   const canAnimate = canRecordAnimation();
+  // iPhones only let videos fill the screen.
+  const canFullscreen = document.fullscreenEnabled;
 
-  const share = () => {
+  const share = async () => {
     const shareUrl = map.getShareUrl();
     // Pin the current view to the sidebar (persisted to localStorage) so it
-    // can be revisited later, and keep copying the link to the clipboard.
+    // can be revisited later, and share or copy the link.
     ui.pinLocation(shareUrl);
-    navigator.clipboard.writeText(shareUrl).then(() => {
-      alert("The URL for this view has been copied and pinned!");
-    });
     void logEvent(map, "share");
+    if (
+      canShareLinks() &&
+      (await openShareSheet({ title: document.title, url: shareUrl }))
+    ) {
+      return;
+    }
+    if (await copyText(shareUrl)) {
+      alert("The URL for this view has been copied and pinned!");
+    } else {
+      prompt("This view is pinned. Copy its URL to share it:", shareUrl);
+    }
+  };
+
+  const toggleCompactPanel = (panel: CompactPanel) => {
+    ui.compactPanel.value = ui.compactPanel.value === panel ? null : panel;
   };
 
   return (
-    <div class="button-wrapper mobile-hidden">
+    <div class="button-wrapper">
+      <button
+        id="toggleSettings"
+        title="Settings"
+        class="icon-button icon-button-large compact-only"
+        type="button"
+        aria-expanded={ui.compactPanel.value === "settings"}
+        aria-controls="panels"
+        onClick={() => toggleCompactPanel("settings")}
+      >
+        <SettingsIcon />
+      </button>
       {canSaveImage && (
         <button
           id="saveImage"
@@ -97,25 +128,27 @@ export function ButtonBar(): JSX.Element {
       >
         <ShowIcon />
       </button>
+      {canFullscreen && (
+        <button
+          id="fullScreen"
+          title={isFullscreen ? "Exit full screen" : "Full screen"}
+          class="icon-button icon-button-large"
+          type="button"
+          onClick={toggleFullScreen}
+        >
+          {isFullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}
+        </button>
+      )}
       <button
-        id="exitFullScreen"
-        title="Exit full screen"
-        class="icon-button icon-button-large"
+        id="toggleAbout"
+        title="About this site"
+        class="icon-button icon-button-large compact-only"
         type="button"
-        style={isFullscreen ? { display: "inline-block" } : undefined}
-        onClick={toggleFullScreen}
+        aria-expanded={ui.compactPanel.value === "about"}
+        aria-controls="navigation"
+        onClick={() => toggleCompactPanel("about")}
       >
-        <ExitFullscreenIcon />
-      </button>
-      <button
-        id="fullScreen"
-        title="Full screen"
-        class="icon-button icon-button-large"
-        type="button"
-        style={isFullscreen ? { display: "none" } : undefined}
-        onClick={toggleFullScreen}
-      >
-        <FullscreenIcon />
+        <InfoIcon />
       </button>
     </div>
   );
