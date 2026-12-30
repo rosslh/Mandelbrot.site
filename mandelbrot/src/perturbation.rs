@@ -89,13 +89,18 @@ pub fn pixel_spacing(
     )
 }
 
-/// Parses an arbitrary-precision decimal string into a binary big float.
+/// Parses an arbitrary-precision decimal string into a binary big float of
+/// `precision_bits`, however few digits it has. (`to_binary` would keep only
+/// as many bits as the digits imply, which moves a short coordinate by many
+/// pixels at depth.)
 pub fn parse_decimal(text: &str, precision_bits: usize) -> Result<BigFloat, String> {
     let decimal: DBig = text
         .parse()
         .map_err(|error| format!("invalid coordinate: {error}"))?;
-    let binary: BigFloat = decimal.to_binary().value().with_rounding();
-    Ok(binary.with_precision(precision_bits).value())
+    Ok(decimal
+        .with_rounding::<Zero>()
+        .with_base_and_precision::<2>(precision_bits)
+        .value())
 }
 
 fn complex_big_mul(a: &(BigFloat, BigFloat), b: &(BigFloat, BigFloat)) -> (BigFloat, BigFloat) {

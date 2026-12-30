@@ -433,6 +433,59 @@ fn parse_decimal_accepts_long_and_scientific_input() {
     assert!(parse_decimal("not a number", 64).is_err());
 }
 
+#[test]
+fn parse_decimal_keeps_the_requested_precision_however_few_digits_are_given() {
+    let short = [
+        "0.5745793274081237",
+        "0.33260077192171966",
+        "-0.1",
+        "-1.7",
+        "1.5e-20",
+        "-1.23e-200",
+    ];
+    // Every length from 1 to 80 fractional digits, across the conversion's
+    // switch from division to logarithms (19 digits in wasm, 38 natively).
+    let prefixes = (1..=80).map(|digits| &DEEP_RE[..3 + digits]);
+    for text in short.into_iter().chain(prefixes) {
+        let decimal: DBig = text.parse().unwrap();
+        let digits = decimal.repr().significand();
+        let power = IBig::from(10).pow(usize::try_from(-decimal.repr().exponent()).unwrap());
+        for precision_bits in [64, 128, 320, 1024] {
+            let parsed = parse_decimal(text, precision_bits).unwrap();
+            assert_eq!(parsed.precision(), precision_bits, "{text}");
+            // |significand / 2^shift - digits / power| <= 2 ulp, in integers.
+            let shift = usize::try_from(-parsed.repr().exponent()).unwrap();
+            let exact = digits << shift;
+            let error = parsed.repr().significand() * &power - &exact;
+            assert!(
+                ((&error * error.signum()) << (precision_bits - 2)) <= &exact * exact.signum(),
+                "{text} at {precision_bits} bits"
+            );
+        }
+    }
+}
+
+/// A hand-shortened link must show the same place as the same coordinates
+/// written with more zeros (bench/LOG.md 2026-12-30: at zoom 60 this view was
+/// drawn 427 pixels away).
+#[test]
+fn short_coordinates_render_like_zero_padded_ones() {
+    let (re, im) = ("0.33260077192171966", "0.5745793274081237");
+    let zeros = "0".repeat(60);
+    let short = make_frame(re, im, 30, 30, 24, 2000).compute_all(24, 24);
+    let padded = make_frame(
+        &format!("{re}{zeros}"),
+        &format!("{im}{zeros}"),
+        30,
+        30,
+        24,
+        2000,
+    )
+    .compute_all(24, 24);
+    let counts = |tile: &[(u32, Complex64)]| tile.iter().map(|p| p.0).collect::<Vec<_>>();
+    assert_eq!(counts(&short), counts(&padded));
+}
+
 // ---------------------------------------------------------------------------
 // Perf-experiment probes (ignored; run with
 // `cargo test --release <name> -- --ignored --nocapture`). These measure

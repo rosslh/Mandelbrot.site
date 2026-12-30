@@ -808,13 +808,10 @@ policy above. Replace these estimates with measurements as items run.
   still caught. z46–z60 holdouts pass 398/400. The two known failures are
   marginal sign imbalances, each at one reference position only:
   hold-z48-5bf80650 (`--far 0`) and hold-z48-9f5669a0 (`--far 3`).
-  The pf64-vs-truth question is
-  no longer a blocker: f64 perturbation emulated in JS matches truth
-  (39,931/40,000 exact on user-z48-i800), so wasm pf64's error is a wasm
-  implementation bug, a wasm-lane accuracy item whose fix is held. Cause found
-  2026-12-30 (LOG): `parse_decimal` cuts a coordinate to the bits its digit
-  count implies. Until that is fixed, add zeros to a short coordinate before
-  reading the wasm lane as right or wrong at depth.
+  The pf64-vs-truth question is closed: `parse_decimal` cut a coordinate to
+  the bits its digit count implies. Fixed 2026-12-30 (LOG), and the wasm lane
+  passes 80/80 z46–z48 holdouts. The anchor predates the fix, so it is still
+  wrong at depth on coordinates with few digits; judge those against truth.
 - **G4. Multibrot exponents on the GPU** (the e52 view): the general-exponent
   perturbation step, at the depths the setting covers.
 - **G5. Deep tiers (float-exp, z ≥ 250).** Extended-exponent or rescaled

@@ -28,9 +28,8 @@
 // over the 35 whole views of 2026-12-30 (z0-z45) the largest difference
 // without a lost job was 14 and with lost jobs 61.
 //
-// The CPU is not the truth. Past about z50 its picture can be visibly wrong
-// where the GPU's is right (LOG 2026-12-30), so when a deep view differs, let
-// `gpu-check --reference truth` say which one is off.
+// The CPU is not the truth: it has been the wrong one before (LOG 2026-12-30).
+// When a view differs, let `gpu-check --reference truth` say which one is off.
 
 import { readFileSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";

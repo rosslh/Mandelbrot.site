@@ -5071,3 +5071,29 @@ as this supports.
 **Not covered.** No other GPU, integrated graphics, Windows, phone, or
 high-DPI and supersampled tiles. The job size is tuned to one M1 Pro; a slower
 GPU may still lose jobs, which cost time but no longer pixels.
+
+## 2026-12-30 — FIXED: the wasm lane keeps every digit of a short coordinate; CPU passes at z46–z48 go from 21/80 to 80/80
+
+Ross approved the wasm output change held in the entry above. `parse_decimal`
+now converts straight to the precision the renderer asks for
+(`with_base_and_precision`) instead of through `to_binary()`, which kept only as
+many bits as the typed digits imply. The nucleus finder parses with the same
+function.
+
+- **Accuracy** (truth tier, holdouts of 40 at z46–z60, seeds 2026-11-25 and
+  2026-12-29, simd128 build; these seeds hold nothing deeper than z48): passes
+  21/80 → 80/80, exact escapers 5.3% → 99.5%, noticeable pixels median 2.5% → 0,
+  worst view 86% → 1.5%. This closes the "wasm pf64 is off the truth" item
+  (2026-11-17, 2026-11-18). The CPU is now the more accurate lane on these
+  views, which reverses the 2026-12-29 comparison.
+- **What changes:** pixel-check against the previous build is identical on 32 of
+  44 corpus cases. The 12 that differ are all z47–z48 views with 15–18 digits.
+- **In the app:** the z60 view 427 px off now matches the GPU (lane-check:
+  3475 bad blocks → 0). On `?re=-0.7753070362934&im=0.1304397130303&z=52&i=3000`
+  the old build is about 305 px off.
+- **Speed** (run-e2e, 12 rounds, load about 10, with an A/A copy of the old
+  build): grid-z48-i800 −1.2% (copy +0.1%), grid-z20 −1.7% (copy −2.6%). No
+  change.
+- Two new tests fail on the old code: parsed values against exact integer
+  arithmetic for 1–80 digits, and a short view against its zero-padded twin.
+  cargo test 105 passed, verify-e2e 8/8, lint 0 errors.
