@@ -1,12 +1,16 @@
 import type MandelbrotMap from "./MandelbrotMap";
 import type { TilePosition } from "./MandelbrotMap";
 import { coloringOptions } from "./config";
+import type { KeyframeTile } from "./keyframes";
 import {
   CalculateRequest,
   ColoringOptions,
   DistanceEstimateRequest,
   DistanceEstimateResponse,
+  FrameColoring,
   JuliaRequest,
+  KeyframeTileRequest,
+  KeyframeTileResponse,
   MandelbrotResponse,
   NucleusRequest,
   NucleusResponse,
@@ -297,6 +301,49 @@ class RegionRenderer {
     return (await this.map.pool.queue((workerTask) =>
       workerTask(request),
     )) as MandelbrotResponse;
+  }
+
+  /** Renders one tile of an animation keyframe and returns the RGB bytes of
+   * the frame pieces it covers (see keyframes.ts). `pixelRatio` is how many
+   * samples span one displayed pixel at the keyframe's zoom. */
+  async renderKeyframeTile(
+    bounds: TileRect,
+    tile: KeyframeTile,
+    colorings: FrameColoring[],
+    frameWidth: number,
+    frameHeight: number,
+    pixelRatio: number,
+  ): Promise<KeyframeTileResponse> {
+    const request: KeyframeTileRequest = {
+      type: "keyframeTile",
+      payload: {
+        render: this.buildPayload(
+          bounds,
+          tile.columns,
+          tile.rows,
+          true,
+          undefined,
+          // Only the coloring method matters here: the pieces are colored
+          // from the escape values and the tile's own image is discarded, so
+          // leave out the adjustments that are slow to apply.
+          {
+            ...colorings[0].coloring,
+            shiftHueAmount: 0,
+            saturateAmount: 0,
+            lightenAmount: 0,
+          },
+          pixelRatio,
+        ),
+        tile,
+        colorings,
+        frameWidth,
+        frameHeight,
+      },
+    };
+
+    return (await this.map.pool.queue((workerTask) =>
+      workerTask(request),
+    )) as KeyframeTileResponse;
   }
 
   /** Re-applies a palette to previously rendered escape values, returning the

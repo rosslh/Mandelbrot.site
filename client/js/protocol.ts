@@ -5,6 +5,8 @@
 // camelCase renames.
 
 import type { FunctionThread } from "threads";
+import type { KeyframeTile } from "./keyframes";
+import type { SteadyMapping } from "./steadyColors";
 
 // A rectangle in Leaflet tile coordinates. A tile coordinate `v` at `zoom`
 // maps to the complex offset ((v / 2^(zoom - 2)) * (tileSize / 128) - 4)
@@ -95,6 +97,30 @@ export type CalculateRequest = {
   gpu?: { inject: string | null };
 };
 
+// How one frame of a zoom animation is colored. `steady` replaces the
+// equalization table with the mapping every frame shares (steadyColors.ts),
+// blended at `strength` with the linear mapping over the coloring's window.
+export type FrameColoring = {
+  coloring: ColoringOptions;
+  steady: { mapping: SteadyMapping; strength: number } | null;
+};
+
+// Renders one tile of an animation keyframe and returns the parts of the
+// video's frames it covers (see keyframes.ts and keyframeTile.ts).
+export type KeyframeTilePayload = {
+  // The tile's samples. Must include the escape values.
+  render: TileRenderPayload;
+  tile: KeyframeTile;
+  // One for each of the tile's pieces.
+  colorings: FrameColoring[];
+  frameWidth: number;
+  frameHeight: number;
+};
+export type KeyframeTileRequest = {
+  type: "keyframeTile";
+  payload: KeyframeTilePayload;
+};
+
 // A Julia thumbnail render (issue #12). Unlike a Mandelbrot tile the view is
 // fixed (the whole set is framed), so only the parameter `c` under the cursor
 // plus the shared appearance settings ride along — no origin or tile geometry.
@@ -178,6 +204,7 @@ export type WarmupDeepRequest = { type: "warmupDeep" };
 export type WarmupFloatExpRequest = { type: "warmupFloatExp" };
 export type WorkerRequest =
   | CalculateRequest
+  | KeyframeTileRequest
   | JuliaRequest
   | DistanceEstimateRequest
   | PeriodRequest
@@ -207,6 +234,9 @@ export type MandelbrotResponse = {
   // apart.
   lane: "wasm" | "gpu";
 };
+// RGB bytes of each of the tile's pieces, in order. Where two keyframes
+// overlap, each one's bytes are scaled by its share, so they add up.
+export type KeyframeTileResponse = Uint8ClampedArray[];
 export type OptimiseResponse = ArrayBuffer;
 export type RecolorResponse = Uint8Array;
 // Exterior distance estimate in complex-plane units, or negative when the
@@ -225,6 +255,7 @@ export type NucleusResponse = {
 } | null;
 export type WorkerResponse =
   | MandelbrotResponse
+  | KeyframeTileResponse
   | DistanceEstimateResponse
   | PeriodResponse
   | NucleusResponse

@@ -29,6 +29,7 @@ import {
   withScreenAwake,
 } from "../device";
 import { readyFiles } from "../fileDelivery";
+import type { AnimationQuality } from "../keyframes";
 import { applyNumberSetting } from "../state/settingsController";
 import { useApp } from "./AppContext";
 import { useDialog } from "./hooks";
@@ -109,6 +110,19 @@ const EXPORT_COLOR_OPTIONS: ChoiceOption<ExportColors>[] = [
 const ANIMATION_KIND_OPTIONS: ChoiceOption<AnimationKind>[] = [
   { value: "in", label: "Zoom in to here" },
   { value: "out", label: "Zoom out from here" },
+];
+
+const ANIMATION_QUALITY_OPTIONS: ChoiceOption<AnimationQuality>[] = [
+  {
+    value: "standard",
+    label: "Standard",
+    description: "Smooth, without the sparkle of raw pixels.",
+  },
+  {
+    value: "high",
+    label: "High",
+    description: "Smoother still. Takes about twice as long to render.",
+  },
 ];
 
 const ANIMATION_COLOR_OPTIONS: ChoiceOption<AnimationColors>[] = [
@@ -367,6 +381,7 @@ export function SaveImageModal(): JSX.Element {
 function readAnimationSpec(fields: {
   kind: AnimationKind;
   colors: AnimationColors;
+  quality: AnimationQuality;
   width: HTMLInputElement | null;
   height: HTMLInputElement | null;
   duration: HTMLInputElement | null;
@@ -387,8 +402,8 @@ function readAnimationSpec(fields: {
     return null;
   }
 
-  const { kind, colors } = fields;
-  return { kind, colors, width, height, durationSeconds, fps };
+  const { kind, colors, quality } = fields;
+  return { kind, colors, quality, width, height, durationSeconds, fps };
 }
 
 function animationProgressLabel(progress: AnimationProgress): string {
@@ -415,6 +430,7 @@ export function AnimateModal(): JSX.Element {
   const durationRef = useRef<HTMLInputElement>(null);
   const fpsRef = useRef<HTMLInputElement>(null);
   const [colors, setColors] = useState<AnimationColors>("steady");
+  const [quality, setQuality] = useState<AnimationQuality>("standard");
   // Only histogram coloring recolors each frame, so the choice only appears
   // with it on.
   const { coloringMethod, histogramColoring } = map.store.signals;
@@ -438,6 +454,7 @@ export function AnimateModal(): JSX.Element {
     if (durationRef.current) durationRef.current.value = isTouch ? "6" : "8";
     if (fpsRef.current) fpsRef.current.value = isTouch ? "24" : "30";
     setColors("steady");
+    setQuality("standard");
   }, [open]);
 
   const cancelBusyTask = () => {
@@ -461,6 +478,7 @@ export function AnimateModal(): JSX.Element {
     const spec = readAnimationSpec({
       kind,
       colors,
+      quality,
       width: widthRef.current,
       height: heightRef.current,
       duration: durationRef.current,
@@ -528,6 +546,15 @@ export function AnimateModal(): JSX.Element {
             />
           </Field>
         )}
+        <Field id="animateQualityLabel" label="Quality">
+          <SegmentedChoice
+            name="animateQuality"
+            options={ANIMATION_QUALITY_OPTIONS}
+            value={quality}
+            disabled={busy}
+            onChange={(value) => setQuality(value)}
+          />
+        </Field>
         <Field id="animateSizeLabel" label="Size">
           <input
             type="number"

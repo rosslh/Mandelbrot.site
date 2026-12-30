@@ -3,17 +3,22 @@ import type MandelbrotMap from "./MandelbrotMap";
 import { fittedCdfForRender, fittedRangeForRender } from "./TileCache";
 import {
   AnimationSpec,
-  buildFrameRects,
+  buildViewRects,
   frameCount,
+  frameZoomLevels,
   FULL_SET_EFFECTIVE_ZOOM,
 } from "./animationFrames";
 import { coloringOptions, MandelbrotConfig } from "./config";
-import type { TileRect } from "./protocol";
 import {
-  buildSteadyMapping,
-  steadyFrameColoring,
-  SteadyMapping,
-} from "./steadyColors";
+  keyframeTileBounds,
+  keyframeTiles,
+  planKeyframes,
+  type FramePiece,
+  type Keyframe,
+  type KeyframeTile,
+} from "./keyframes";
+import type { FrameColoring, TileRect } from "./protocol";
+import { buildSteadyMapping, SteadyMapping } from "./steadyColors";
 
 // Candidate container/codec strings in preference order. Safari records H.264
 // MP4 natively; Chrome and Firefox fall back to WebM (VP9, then VP8). The
@@ -44,6 +49,11 @@ const FRAMES_PER_PALETTE_ANCHOR = 12;
 // much as a few full-size frames.
 const STEADY_SAMPLES_PER_ZOOM_LEVEL = 4;
 const STEADY_SAMPLE_LONG_SIDE = 256;
+
+// With adaptive colors every frame's distribution is measured on its own
+// smaller render, before the frame itself is drawn. Large enough that chance
+// differences between consecutive frames stay below one color step.
+const ADAPTIVE_SAMPLE_LONG_SIDE = 640;
 
 /** A palette's escaped-iteration window; structurally the same as TileCache's
  * internal detected range. */
@@ -91,15 +101,22 @@ function pickRecorderMime(): string | null {
   return null;
 }
 
-/** Generates a zoom animation (issue #13) as a downloadable video. Renders one
- * frame per output frame off-screen through the shared worker pool — reusing
- * the exact tile pipeline (and thus its perturbation/precision handling at
- * deep zoom) via `RegionRenderer` — then encodes the sequence with the
- * browser-native `MediaRecorder` fed by a canvas `captureStream`. Frames
+/** A frame being assembled from the pieces its keyframe tiles return. */
+type PartialFrame = {
+  pixels: Uint8ClampedArray<ArrayBuffer>;
+  piecesLeft: number;
+};
+
+/** Generates a zoom animation (issue #13) as a downloadable video. Renders
+ * oversampled keyframes in tiles on the shared worker pool — reusing the
+ * exact tile pipeline (and thus its perturbation/precision handling at deep
+ * zoom) via `RegionRenderer` — and has the workers average them down into the
+ * video's frames (see keyframes.ts). The sequence is then encoded with the
+ * browser-native `MediaRecorder` fed by a canvas `captureStream`. Tiles
  * render concurrently, enough in flight to keep every pool worker busy; the
  * expensive per-pixel work happens on the worker pool, off the main thread,
  * and the recorder encodes on its own browser thread. Progress is reported
- * per frame and the run can be cancelled between frames. */
+ * per tile and the run can be cancelled between tiles. */
 class ZoomAnimator {
   private map: MandelbrotMap;
   private cancelled = false;
@@ -108,7 +125,7 @@ class ZoomAnimator {
     this.map = map;
   }
 
-  /** Requests cancellation of the in-progress run; it aborts at the next frame
+  /** Requests cancellation of the in-progress run; it aborts at the next tile
    * boundary and rejects with `AnimationCancelledError`. */
   cancel() {
     this.cancelled = true;
@@ -143,12 +160,12 @@ class ZoomAnimator {
     const screenCdf = this.map.paletteCdf;
 
     const targetZoom = this.map.effectiveZoom;
-    const rects = buildFrameRects(
-      spec,
-      this.map.mapBoundsInTileSpace,
-      targetZoom,
-      this.map.zoomOffset,
-    );
+    const targetView = this.map.mapBoundsInTileSpace;
+    const zoomOffset = this.map.zoomOffset;
+    const viewsAt = (zooms: number[]) =>
+      buildViewRects(spec, targetView, targetZoom, zoomOffset, zooms);
+    const frameZooms = frameZoomLevels(spec, targetZoom);
+    const rects = viewsAt(frameZooms);
     const total = frameCount(spec);
 
     const coloring = coloringOptions(config);
@@ -168,9 +185,7 @@ class ZoomAnimator {
     // a smooth cumulative integral of the whole distribution with sub-bucket
     // interpolation and no such threshold, so near-identical adjacent frames
     // yield near-identical tables — and the one input that did jitter, the
-    // window, is still supplied by the smoothed anchor fit. It also needs no
-    // extra renders: the frame is already rendered for its values to recolor
-    // to its window.
+    // window, is still supplied by the smoothed anchor fit.
     const equalizeStrength =
       standardPalette && config.histogramColoring > 0
         ? config.histogramColoring / 100
@@ -226,60 +241,37 @@ class ZoomAnimator {
             );
     this.throwIfCancelled();
 
-    // Phase 1: render every frame off-screen, concurrently across the worker
-    // pool (a frame is a single worker task, so sequential rendering would
-    // leave all but one worker idle). Slots are pre-allocated and each frame
-    // lands at its own index, so animation order survives out-of-order
-    // completion. Kept as ImageBitmaps so the paced playback phase can blit
-    // them into the recorder at exact timing regardless of how long each
-    // (variably expensive) render took.
+    const colorings = await this.frameColorings(
+      rects,
+      spec,
+      frameRanges,
+      equalizeStrength,
+      config,
+      steadyMapping,
+    );
+    this.throwIfCancelled();
+
+    // Phase 1: render the keyframes and assemble every frame from them. Kept
+    // as ImageBitmaps so the paced playback phase can blit them into the
+    // recorder at exact timing regardless of how long each took.
     const frames: (ImageBitmap | null)[] = new Array(total).fill(null);
     try {
-      // One runner per pool worker plus one spare: an in-flight frame
-      // occupies at most one worker at a time (its render, then its recolor),
-      // and the spare covers the main-thread gaps between a frame's tasks
-      // (palette fit, bitmap creation) so the pool never idles.
-      const concurrency = Math.min(total, this.map.poolSize + 1);
-      let nextIndex = 0;
-      let completed = 0;
-      let failure: unknown = null;
-      const runner = async () => {
-        while (failure === null && !this.cancelled && nextIndex < total) {
-          const index = nextIndex;
-          nextIndex += 1;
-          try {
-            frames[index] = await this.renderFrame(
-              rects[index],
-              spec,
-              frameRanges ? frameRanges[index] : null,
-              equalizeStrength,
-              config,
-              steadyMapping,
-            );
-          } catch (error) {
-            failure ??= error;
-            return;
-          }
-          completed += 1;
+      const keyframes = planKeyframes(frameZooms, spec.quality);
+      await this.renderFrames(
+        spec,
+        keyframes,
+        viewsAt(keyframes.map(({ zoom }) => zoom)),
+        colorings,
+        frames,
+        (fraction, frame) =>
           onProgress({
             phase: "rendering",
             // Rendering is the bulk of the work; give it 90% of the bar.
-            // Frames finish out of order, but `completed` only grows, so the
-            // reported progress stays monotonic.
-            fraction: (completed / total) * 0.9,
-            frame: completed,
+            fraction: fraction * 0.9,
+            frame,
             totalFrames: total,
-          });
-        }
-      };
-      // The runners trap their own errors, so this waits for every in-flight
-      // frame to settle — the finally below must not close bitmaps while a
-      // renderFrame could still assign one.
-      await Promise.all(Array.from({ length: concurrency }, runner));
-      this.throwIfCancelled();
-      if (failure !== null) {
-        throw failure;
-      }
+          }),
+      );
 
       // Phase 2: play the rendered frames into the recorder at the target fps.
       const blob = await this.encodeFrames(
@@ -304,120 +296,184 @@ class ZoomAnimator {
     }
   }
 
-  /** Renders one animation frame to an ImageBitmap, coloring it from the
-   * run's config snapshot.
+  /** How each frame is colored, from the run's config snapshot.
    *
    * A frame with no per-frame window that also doesn't equalize (a
    * single-frame manual-palette animation at linear strength, a frame whose
    * range measurement found no escaped pixels, or a normalized fixed-palette
-   * mode) takes the plain render straight from the config palette. The
-   * coloring is passed explicitly rather than inherited so the frame never
-   * picks up the map's viewport-global equalization table: that table is fit
-   * to the on-screen target view and would miscolor every shallower frame.
+   * mode) is colored straight from the config palette. It never picks up the
+   * map's viewport-global equalization table: that table is fit to the
+   * on-screen target view and would miscolor every shallower frame.
    *
-   * Otherwise the frame is rendered for its escape values and recolored over
-   * its effective window: the per-frame `range` from generate (the smoothed
-   * fitted range in auto palette mode, the relative manual slice otherwise)
-   * or, when that is null, the user's fixed window. When `strength` is above
-   * 0 the recolor also carries a histogram-equalization table built from
-   * this frame's own values over that window, so recorded frames equalize
-   * per depth exactly like the live view — see `equalizeStrength` in
-   * generate for why a per-frame table is used. A `steadyMapping` replaces
-   * that table with the one shared by every frame. */
-  private async renderFrame(
-    rect: TileRect,
+   * Otherwise the frame is colored over its effective window: the per-frame
+   * range from generate (the smoothed fitted range in auto palette mode, the
+   * relative manual slice otherwise) or, when that is null, the user's fixed
+   * window. When `strength` is above 0 it also carries a
+   * histogram-equalization table built from the frame's own values over that
+   * window, so recorded frames equalize per depth exactly like the live view
+   * — see `equalizeStrength` in generate for why a per-frame table is used. A
+   * `steadyMapping` replaces that table with the one shared by every
+   * frame. */
+  private async frameColorings(
+    rects: TileRect[],
     spec: AnimationSpec,
-    range: PaletteRange | null,
+    frameRanges: (PaletteRange | null)[] | null,
     strength: number,
     config: MandelbrotConfig,
     steadyMapping: SteadyMapping | null,
-  ): Promise<ImageBitmap> {
-    const renderer = this.map.regionRenderer;
-    const equalize = strength > 0;
-    // Constant across frames (the frames' extents scale, not their pixel
-    // counts), so the distance-estimate boundary keeps the on-screen weight
-    // throughout the animation (issue #54).
-    const pixelRatio = renderer.viewPixelRatio(spec.width, spec.height);
+  ): Promise<FrameColoring[]> {
+    const coloring = coloringOptions(config);
+    const steady = steadyMapping ? { mapping: steadyMapping, strength } : null;
+    // Shared by the frames without a window of their own, which lets the
+    // workers reuse its colors.
+    const configured: FrameColoring = { coloring, steady };
+    const overRange = (range: PaletteRange | null): FrameColoring =>
+      range === null
+        ? configured
+        : {
+            coloring: {
+              ...coloring,
+              paletteMinIter: range.min,
+              paletteMaxIter: range.max,
+            },
+            steady,
+          };
+    const rangeOf = (index: number) => frameRanges?.[index] ?? null;
 
-    if (range === null && !equalize) {
-      const canvas = await renderer.renderToCanvas(
-        rect,
-        spec.width,
-        spec.height,
-        coloringOptions(config),
-        pixelRatio,
-      );
-      return createImageBitmap(canvas);
+    if (steady || strength === 0) {
+      return rects.map((_, index) => overRange(rangeOf(index)));
     }
 
-    // Render for escape values so the frame can be recolored to its own
-    // window and distribution. The render's provisional coloring is passed
-    // explicitly (config palette, no viewport table) so that even if a render
-    // somehow returns no values, the fallback image below never inherits the
-    // map's table.
-    const response = await renderer.renderRegion(
-      rect,
-      spec.width,
-      spec.height,
-      true,
-      undefined,
-      coloringOptions(config),
-      pixelRatio,
-    );
-
-    let image = response.image;
-    if (response.values) {
-      // The window this frame colors over: the per-frame derived window
-      // (smoothed auto fit or relative manual slice), else the user's fixed
-      // window.
-      const window = range ?? {
-        min: config.paletteMinIter,
-        max: config.paletteMaxIter,
+    const { width, height } = sampleSize(spec, ADAPTIVE_SAMPLE_LONG_SIDE);
+    const colorings: FrameColoring[] = new Array(rects.length);
+    await this.runConcurrently(rects.length, async (index) => {
+      const response = await this.map.regionRenderer.renderRegion(
+        rects[index],
+        width,
+        height,
+        true,
+        undefined,
+        coloring,
+      );
+      const frame = overRange(rangeOf(index));
+      const window = {
+        min: frame.coloring.paletteMinIter,
+        max: frame.coloring.paletteMaxIter,
       };
-      if (steadyMapping) {
-        const frame = steadyFrameColoring(
-          steadyMapping,
-          response.values,
-          window,
-          strength,
-          coloringOptions(config),
-        );
-        image = await renderer.recolor(frame.values, frame.coloring);
-      } else {
-        // Histogram coloring: equalize against this frame's own escape-value
-        // distribution over that window, blended toward linear by `strength`
-        // (see fittedCdfForRender / buildPaletteCdf). Null (linear, no table)
-        // at strength 0 or when the frame has no escaped mass in the window.
-        const cdf = equalize
-          ? fittedCdfForRender(
-              response,
-              spec.width,
-              spec.height,
-              window,
-              strength,
-            )
-          : null;
-        image = await renderer.recolor(response.values, {
-          ...coloringOptions(config, cdf),
-          paletteMinIter: window.min,
-          paletteMaxIter: window.max,
-        });
+      // Null (linear, no table) when the frame has no escaped mass in the
+      // window.
+      const cdf = fittedCdfForRender(response, width, height, window, strength);
+      colorings[index] = cdf
+        ? {
+            coloring: { ...frame.coloring, paletteCdf: Array.from(cdf) },
+            steady: null,
+          }
+        : frame;
+    });
+    return colorings;
+  }
+
+  /** Runs `task` for every index below `count`, in order, with enough in
+   * flight to keep the pool busy: one per pool worker plus a spare, which
+   * covers the main-thread gaps between tasks. Stops early when cancelled or
+   * when a task fails, and settles only once nothing is in flight. */
+  private async runConcurrently(
+    count: number,
+    task: (index: number) => Promise<void>,
+  ): Promise<void> {
+    let nextIndex = 0;
+    let failed = false;
+    let failure: unknown;
+    const runner = async () => {
+      while (!failed && !this.cancelled && nextIndex < count) {
+        const index = nextIndex;
+        nextIndex += 1;
+        try {
+          await task(index);
+        } catch (error) {
+          failure = failed ? failure : error;
+          failed = true;
+        }
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(count, this.map.poolSize + 1) }, runner),
+    );
+    this.throwIfCancelled();
+    if (failed) {
+      throw failure;
+    }
+  }
+
+  /** Renders the keyframes tile by tile and assembles the frames from the
+   * pieces that come back, filling `frames`. Tiles run from the shallowest
+   * keyframe to the deepest, so only frames around the current depth are
+   * partly assembled at any time. */
+  private async renderFrames(
+    spec: AnimationSpec,
+    keyframes: Keyframe[],
+    views: TileRect[],
+    colorings: FrameColoring[],
+    frames: (ImageBitmap | null)[],
+    onProgress: (fraction: number, finishedFrames: number) => void,
+  ): Promise<void> {
+    const { width, height } = spec;
+    const renderer = this.map.regionRenderer;
+    const viewRatio = renderer.viewPixelRatio(width, height);
+
+    const tiles: { tile: KeyframeTile; view: TileRect }[] = keyframes.flatMap(
+      (keyframe, index) =>
+        keyframeTiles(keyframe, width, height).map((tile) => ({
+          tile,
+          view: views[index],
+        })),
+    );
+    const pieceCounts: number[] = new Array(frames.length).fill(0);
+    let totalSamples = 0;
+    for (const { tile } of tiles) {
+      totalSamples += tile.columns * tile.rows;
+      for (const { frame } of tile.pieces) {
+        pieceCounts[frame] += 1;
       }
     }
 
-    const canvas = document.createElement("canvas");
-    canvas.width = spec.width;
-    canvas.height = spec.height;
-    const context = canvas.getContext("2d");
-    if (!context) {
-      throw new Error("Could not get canvas context.");
-    }
-    context.putImageData(
-      new ImageData(Uint8ClampedArray.from(image), spec.width, spec.height),
-      0,
-      0,
-    );
-    return createImageBitmap(canvas);
+    const partial = new Map<number, PartialFrame>();
+    let finishedFrames = 0;
+    let finishedSamples = 0;
+    await this.runConcurrently(tiles.length, async (index) => {
+      const { tile, view } = tiles[index];
+      const pieces = await renderer.renderKeyframeTile(
+        keyframeTileBounds(tile, view, width, height),
+        tile,
+        tile.pieces.map(({ frame }) => colorings[frame]),
+        width,
+        height,
+        viewRatio * tile.density,
+      );
+
+      for (let i = 0; i < pieces.length; i++) {
+        const piece = tile.pieces[i];
+        let target = partial.get(piece.frame);
+        if (!target) {
+          target = {
+            pixels: new Uint8ClampedArray(width * height * 4),
+            piecesLeft: pieceCounts[piece.frame],
+          };
+          partial.set(piece.frame, target);
+        }
+        addPiece(target.pixels, width, piece, pieces[i]);
+        target.piecesLeft -= 1;
+        if (target.piecesLeft === 0) {
+          partial.delete(piece.frame);
+          frames[piece.frame] = await createImageBitmap(
+            new ImageData(target.pixels, width, height),
+          );
+          finishedFrames += 1;
+        }
+      }
+      finishedSamples += tile.columns * tile.rows;
+      onProgress(finishedSamples / totalSamples, finishedFrames);
+    });
   }
 
   /** Builds the run's shared color mapping (see steadyColors.ts) from the
@@ -432,12 +488,7 @@ class ZoomAnimator {
     screenCdf: Float32Array | null,
     strength: number,
   ): Promise<SteadyMapping> {
-    const scale = Math.min(
-      1,
-      STEADY_SAMPLE_LONG_SIDE / Math.max(spec.width, spec.height),
-    );
-    const width = Math.max(1, Math.round(spec.width * scale));
-    const height = Math.max(1, Math.round(spec.height * scale));
+    const { width, height } = sampleSize(spec, STEADY_SAMPLE_LONG_SIDE);
     const levels = Math.abs(targetZoom - FULL_SET_EFFECTIVE_ZOOM);
     const sampleCount = Math.ceil(levels * STEADY_SAMPLES_PER_ZOOM_LEVEL) + 1;
 
@@ -470,7 +521,7 @@ class ZoomAnimator {
    * log-interpolated between them (iteration counts grow geometrically with
    * depth, so the window is smooth in log space). Frames are evenly spaced in
    * log-magnification, so the frame index is a faithful interpolation axis.
-   * Entries are null where no anchor escaped (all-interior); renderFrame then
+   * Entries are null where no anchor escaped (all-interior); frameColorings then
    * falls back to the config palette, which is moot for a solid interior. */
   private async buildFrameRanges(
     rects: TileRect[],
@@ -516,7 +567,7 @@ class ZoomAnimator {
    * outside [0, 1] (a window wider than the fitted range) carry through
    * linearly. Frames with no fitted range — and every frame, when the target
    * frame's own range is missing or degenerate — fall back to null, i.e. the
-   * absolute window (renderFrame's fallback). */
+   * absolute window (frameColorings' fallback). */
   private relativeManualRanges(
     fittedRanges: (PaletteRange | null)[],
     config: MandelbrotConfig,
@@ -661,6 +712,41 @@ class ZoomAnimator {
     return `mandelbrot${Date.now()}_r${truncate(re)}_im${truncate(
       im,
     )}_z${zoom}_zoom.${extension}`;
+  }
+}
+
+/** The video's size, scaled down to at most `longSide`, for renders that only
+ * measure a frame. */
+function sampleSize(
+  spec: AnimationSpec,
+  longSide: number,
+): { width: number; height: number } {
+  const scale = Math.min(1, longSide / Math.max(spec.width, spec.height));
+  return {
+    width: Math.max(1, Math.round(spec.width * scale)),
+    height: Math.max(1, Math.round(spec.height * scale)),
+  };
+}
+
+/** Adds a piece's RGB bytes to a frame's RGBA pixels. Pieces from two
+ * keyframes can overlap; their bytes are already scaled to add up. */
+function addPiece(
+  pixels: Uint8ClampedArray,
+  frameWidth: number,
+  piece: FramePiece,
+  bytes: Uint8ClampedArray,
+) {
+  let source = 0;
+  for (let row = 0; row < piece.height; row++) {
+    let target = ((piece.y + row) * frameWidth + piece.x) * 4;
+    for (let column = 0; column < piece.width; column++) {
+      pixels[target] += bytes[source];
+      pixels[target + 1] += bytes[source + 1];
+      pixels[target + 2] += bytes[source + 2];
+      pixels[target + 3] = 255;
+      source += 3;
+      target += 4;
+    }
   }
 }
 

@@ -1,7 +1,7 @@
 // Pure geometry for zoom-animation frames (issue #13). Given a target view (the
 // tile-space rectangle currently on screen) and an animation spec, this
-// produces one `TileRect` per frame — the per-frame viewport the region
-// renderer rasterizes. It is deliberately free of any DOM or map coupling so
+// produces the zoom of every frame and the `TileRect` the video shows at any
+// zoom. keyframes.ts decides which of those views are rendered. It is deliberately free of any DOM or map coupling so
 // the interpolation math can be exercised by a standalone harness.
 //
 // The zoom is exponential (linear in log-magnification): each frame multiplies
@@ -15,6 +15,7 @@
 // wasm pick the precision tier appropriate to each frame's depth from the
 // frame's `zoom` field and the shared `zoomOffset`.
 
+import type { AnimationQuality } from "./keyframes";
 import type { TileRect } from "./protocol";
 
 export type AnimationKind = "in" | "out";
@@ -28,6 +29,7 @@ export type AnimationColors = "steady" | "adaptive";
 export type AnimationSpec = {
   kind: AnimationKind;
   colors: AnimationColors;
+  quality: AnimationQuality;
   width: number;
   height: number;
   durationSeconds: number;
@@ -115,7 +117,10 @@ function frameBounds(
  * zoom level, i.e. log-magnification) between the fully-zoomed-out view and the
  * target. A "zoom in" runs from the full set to the target; a "zoom out" is the
  * reverse. A single-frame animation is just the target. */
-function frameZoomLevels(spec: AnimationSpec, targetZoom: number): number[] {
+export function frameZoomLevels(
+  spec: AnimationSpec,
+  targetZoom: number,
+): number[] {
   const count = frameCount(spec);
   const start = spec.kind === "in" ? FULL_SET_EFFECTIVE_ZOOM : targetZoom;
   const end = spec.kind === "in" ? targetZoom : FULL_SET_EFFECTIVE_ZOOM;
@@ -132,17 +137,18 @@ function frameZoomLevels(spec: AnimationSpec, targetZoom: number): number[] {
   return levels;
 }
 
-/** The complete sequence of frame rectangles for an animation: one `TileRect`
- * per frame, exponentially interpolated in zoom, all centered on the animation
- * origin and framed to the output aspect ratio. */
-export function buildFrameRects(
+/** The animation's view at each of the given effective zooms: one `TileRect`
+ * per zoom, all centered on the animation origin and framed to the output
+ * aspect ratio. */
+export function buildViewRects(
   spec: AnimationSpec,
   target: TileRect,
   targetZoom: number,
   zoomOffset: number,
+  zooms: number[],
 ): TileRect[] {
   const framing = targetFraming(target, spec.width, spec.height);
-  return frameZoomLevels(spec, targetZoom).map((frameZoom) =>
-    frameBounds(framing, targetZoom, zoomOffset, frameZoom),
+  return zooms.map((zoom) =>
+    frameBounds(framing, targetZoom, zoomOffset, zoom),
   );
 }
