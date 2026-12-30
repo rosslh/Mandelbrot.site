@@ -203,7 +203,7 @@ export type MandelbrotResponse = {
   // overlay (issue #50).
   tier: number;
   // Which renderer drew the tile. Exposed on the tile canvas as data-lane,
-  // which drives the GPU setting's "Active" label and lets tests tell the two
+  // which drives the renderer setting's status and lets tests tell the two
   // apart.
   lane: "wasm" | "gpu";
 };

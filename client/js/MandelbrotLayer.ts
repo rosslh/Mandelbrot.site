@@ -269,7 +269,6 @@ class MandelbrotLayer extends L.GridLayer {
       );
       context.putImageData(imageData, 0, 0);
       canvas.dataset.lane = response.lane;
-      this._map.updateGpuActive();
       // Diagnostics: tint the tile by the precision tier that rendered it
       // (issue #50). Drawn on top of the pixels; a later toggle repaints from
       // the cached escape values, so it never has to be "undrawn".

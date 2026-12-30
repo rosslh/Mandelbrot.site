@@ -32,8 +32,11 @@ import {
   scaledDifference,
 } from "./highPrecision";
 import { drawTierOverlay } from "./tierOverlay";
-import { gpuCovers } from "./gpuSupport";
+import { gpuLimit, prefersGpu } from "./gpuSupport";
 import { gpuFailureInjection } from "./state/gpuPreference";
+
+// Stays below the renderer setting until the setting is changed again.
+const GPU_STOPPED_STATUS = "GPU stopped responding";
 
 type QueuedTileTask = {
   id: string;
@@ -138,10 +141,10 @@ class MandelbrotMap extends L.Map {
   // mapping elsewhere (the save dialog's preview) can follow rebuilds, which
   // change no config signal; replaced only when its contents change.
   readonly paletteCdfSignal = signal<Float32Array | null>(null);
-  // Whether the GPU drew any of the current view's tiles, and whether it
-  // stopped responding and turned the setting off. Shown beside the setting.
-  readonly gpuActiveSignal = signal(false);
-  readonly gpuStoppedSignal = signal(false);
+  // What the renderer setting is doing about the current view, shown below it.
+  readonly rendererStatusSignal = signal("");
+  // Whether the GPU is to draw the current view.
+  private viewDrawsOnGpu = false;
   // Increments whenever a recolor pass or full re-render starts, so stale
   // in-flight recolor results are dropped instead of painting mixed palettes.
   private recolorGeneration = 0;
@@ -264,9 +267,9 @@ class MandelbrotMap extends L.Map {
       this.applyDetectedPaletteRange();
     });
     this.on("zoomend", () => {
-      this.updateGpuActive();
       this.cancelTileTasksOnWrongZoom();
       this.rebaseOriginIfNeeded();
+      this.updateRendererStatus();
       this.publishViewState();
     });
     // The fit follows the viewport, so a pan settle can shift the detected
@@ -282,11 +285,11 @@ class MandelbrotMap extends L.Map {
     // further clips it to the pixels actually on screen.
     this.mandelbrotLayer.on("tileunload", (event: L.TileEvent) => {
       this.tileCache.remove(event.coords);
-      this.updateGpuActive();
     });
     this.mandelbrotLayer.on("loading", () => {
       this.layerLoading = true;
       this.updateLoadingSpinner();
+      this.updateRendererStatus();
     });
     // Fires once every visible tile has finished rendering: fit the palette
     // to the complete view in one step.
@@ -296,11 +299,13 @@ class MandelbrotMap extends L.Map {
       // repaint lands.
       this.handleTilesLoaded();
       this.updateLoadingSpinner();
+      this.updateRendererStatus();
     });
     // The initial render kicks off before these listeners attach, so its
     // "loading" event has already fired; seed the state instead.
     this.layerLoading = this.mandelbrotLayer.isLoading();
     this.updateLoadingSpinner();
+    this.updateRendererStatus();
 
     this.setupModifierCursor();
   }
@@ -988,43 +993,83 @@ class MandelbrotMap extends L.Map {
   invalidateTileCache() {
     this.renderGeneration += 1;
     this.tileCache.clear();
-    this.updateGpuActive();
+    this.updateRendererStatus();
+  }
+
+  /** Whether the renderer setting sends a tile to the GPU. */
+  private drawsOnGpu(payload: TileRenderPayload): boolean {
+    const { renderer } = this.config;
+    return (
+      renderer !== "cpu" &&
+      gpuLimit(payload) === null &&
+      (renderer === "gpu" || prefersGpu(payload))
+    );
   }
 
   /** The GPU half of an on-screen tile's request, or undefined to render it
    * with wasm. Only on-screen tiles ask for the GPU: exports and animations
    * must not depend on a device setting. */
   gpuRequest(payload: TileRenderPayload): CalculateRequest["gpu"] {
-    return this.config.useGpu && gpuCovers(payload)
+    return this.drawsOnGpu(payload)
       ? { inject: gpuFailureInjection }
       : undefined;
   }
 
-  /** Applies a change of the GPU setting, re-rendering only a view the GPU
-   * can draw (every tile of a view shares the properties that decide it). */
-  applyGpuSettingChange() {
-    this.gpuStoppedSignal.value = false;
-    const zoom = this.getZoom();
-    const tile = { xMin: 0, xMax: 1, yMin: 0, yMax: 1, zoom };
-    if (gpuCovers(this.mandelbrotLayer.buildTilePayload(tile))) {
+  /** Applies a change of the renderer setting, re-rendering only a view that
+   * changes hands. */
+  applyRendererChange() {
+    const drewOnGpu = this.viewDrawsOnGpu;
+    this.updateRendererStatus();
+    if (this.viewDrawsOnGpu !== drewOnGpu) {
       this.refresh();
     }
   }
 
-  /** The GPU crashed, hung or would not start: turn the setting off, so a bad
-   * driver does not fail on every visit. The wasm finishes the view, since
+  /** The GPU crashed, hung or would not start: set the renderer to CPU, so a
+   * bad driver does not fail on every visit. The wasm finishes the view, since
    * each tile reads the setting when a worker picks it up. */
   handleGpuStopped() {
-    if (this.config.useGpu) {
-      this.config.useGpu = false;
-      this.gpuStoppedSignal.value = true;
+    if (this.config.renderer !== "cpu") {
+      this.config.renderer = "cpu";
+      this.updateRendererStatus();
+      this.rendererStatusSignal.value = GPU_STOPPED_STATUS;
     }
   }
 
-  updateGpuActive() {
-    this.gpuActiveSignal.value = this.tileCache
-      .tilesAtZoom(this.getZoom())
-      .some((tile) => tile.canvas.dataset.lane === "gpu");
+  /** Describes who draws the current view. While it loads this is who has been
+   * asked to; once loaded, who did, as failed GPU tiles fall back to wasm. */
+  private updateRendererStatus() {
+    // Every tile of a view shares the properties that decide the route.
+    const zoom = this.getZoom();
+    const payload = this.mandelbrotLayer.buildTilePayload({
+      xMin: 0,
+      xMax: 1,
+      yMin: 0,
+      yMax: 1,
+      zoom,
+    });
+    this.viewDrawsOnGpu = this.drawsOnGpu(payload);
+    const { renderer } = this.config;
+    if (renderer === "cpu") {
+      if (this.rendererStatusSignal.value !== GPU_STOPPED_STATUS) {
+        this.rendererStatusSignal.value = "";
+      }
+      return;
+    }
+    const tiles = this.tileCache.tilesAtZoom(zoom);
+    const fellBack =
+      !this.layerLoading &&
+      tiles.length > 0 &&
+      tiles.every((tile) => tile.canvas.dataset.lane === "wasm");
+    const usesGpu = this.viewDrawsOnGpu && !fellBack;
+    if (renderer === "auto") {
+      this.rendererStatusSignal.value = usesGpu ? "Using GPU" : "Using CPU";
+    } else {
+      const limit = gpuLimit(payload);
+      this.rendererStatusSignal.value = usesGpu
+        ? ""
+        : `Using CPU${limit ? `: ${limit}` : ""}`;
+    }
   }
 
   private async createPool() {

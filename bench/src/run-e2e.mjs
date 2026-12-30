@@ -20,7 +20,8 @@
 //     [--no-gpu | --allow-no-gpu]
 //
 // A variant may carry a forced render lane: `gpu-dist:gpu` loads every case
-// with `&lane=gpu` (GPU lane wherever it covers a tile), `gpu-dist:wasm`
+// with `&lane=gpu` (every tile the GPU can draw), `gpu-dist:auto` with
+// `&lane=auto` (the GPU only at deep zooms, z46 and up) and `gpu-dist:wasm`
 // with `&lane=wasm` (all wasm). The client honors the switch only on
 // localhost (client/js/state/gpuPreference.ts). Each variant entry still gets its own
 // origin, so `x:gpu` and `x:wasm` share no caches.
@@ -93,9 +94,12 @@ function parseArgs(argv) {
 // "dist[:lane]" -> { dist, lane }.
 function parseVariant(name) {
   const [dist, lane = null, ...rest] = name.split(":");
-  if (rest.length > 0 || (lane !== null && lane !== "gpu" && lane !== "wasm")) {
+  if (
+    rest.length > 0 ||
+    (lane !== null && !["auto", "gpu", "wasm"].includes(lane))
+  ) {
     throw new Error(
-      `Bad variant "${name}": expected <dist> or <dist>:gpu|wasm`,
+      `Bad variant "${name}": expected <dist> or <dist>:auto|gpu|wasm`,
     );
   }
   return { dist, lane };

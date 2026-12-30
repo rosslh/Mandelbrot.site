@@ -36,6 +36,10 @@ browser first, records the adapter in the results meta, and refuses to
 time without a hardware WebGPU adapter; `--no-gpu` times the wasm fallback
 lane (Chrome `--disable-gpu`), and `--allow-no-gpu` times anyway.
 
+`src/lane-check.mjs` draws whole views in the built client on the GPU and on
+the CPU and fails if a tile was lost or the pictures differ in structure.
+Its header lists the options.
+
 ## Corpus
 
 [`corpus/corpus.json`](corpus/corpus.json) holds the cases: synthetic views

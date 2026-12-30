@@ -13,9 +13,9 @@
 // marker: "gpu" or "wasm"; "none" on builds that predate the marker). --expect-lane fails the run
 // unless every loaded tile came from that lane.
 //
-// --use-gpu turns on the site's "Use GPU when possible" setting (off by default) before loading, by
-// saving it as the client does (client/js/state/gpuPreference.ts). With --expect-lane gpu and a
-// covered view (z46-z60, power 2), it confirms the deployed GPU renderer is serving tiles.
+// --use-gpu sets the site's "Renderer" setting (CPU by default) to GPU before loading, by saving it
+// as the client does (client/js/state/gpuPreference.ts). With --expect-lane gpu and a covered view
+// (power 2, up to z60), it confirms the deployed GPU renderer is serving tiles.
 //
 // --no-gpu launches Chrome with --disable-gpu: navigator.gpu still exists but requestAdapter()
 // returns null, the "no usable GPU" case, so the run exercises the wasm fallback lane. Without
@@ -54,7 +54,7 @@ const pageErrors = [];
 page.on('pageerror', (e) => pageErrors.push(String(e).slice(0, 300)));
 
 if (useGpu) {
-  await page.evaluateOnNewDocument(() => localStorage.setItem('mandelbrot-use-gpu', 'true'));
+  await page.evaluateOnNewDocument(() => localStorage.setItem('mandelbrot-renderer', 'gpu'));
 }
 
 const started = Date.now();

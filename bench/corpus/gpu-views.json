@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "comment": "Whole views for lane-check --corpus: a light one per depth, and the ones that load the GPU most with seven workers. hold-z26-6af01b00 lost blocks on every load, and grid-z28, grid-z47 and cusp-z50 on some, while jobs held 2^30 steps (LOG 2026-12-30).",
+  "cases": [
+    {
+      "id": "whole-z0",
+      "re": "-0.5",
+      "im": "0",
+      "zoom": 0,
+      "iterations": 200
+    },
+    {
+      "id": "default",
+      "re": "-0.5",
+      "im": "0",
+      "zoom": 3,
+      "iterations": 200
+    },
+    {
+      "id": "hold-z20-cc05568d",
+      "re": "-0.7414411540164312",
+      "im": "0.10968067192793995",
+      "zoom": 20,
+      "iterations": 49600
+    },
+    {
+      "id": "hold-z26-6af01b00",
+      "re": "0.31494965543970466",
+      "im": "0.0406097904779017",
+      "zoom": 26,
+      "iterations": 32000
+    },
+    {
+      "id": "grid-z28-i50000-543f9cfa",
+      "re": "-0.6977273122174665",
+      "im": "-0.2589795459061861",
+      "zoom": 28,
+      "iterations": 50000
+    },
+    {
+      "id": "grid-z36-i51200-report",
+      "re": "0.271743159228663032475",
+      "im": "-0.004861827620970871336",
+      "zoom": 36,
+      "iterations": 51200
+    },
+    {
+      "id": "grid-z47-i50000-fb5f0315",
+      "re": "-1.7723767931915395",
+      "im": "0.00439357468238466",
+      "zoom": 47,
+      "iterations": 50000
+    },
+    {
+      "id": "grid-z48-i48000-0a309fb2",
+      "re": "0.2500612710671293",
+      "im": "-7.752127428872768e-7",
+      "zoom": 48,
+      "iterations": 48000
+    },
+    {
+      "id": "cusp-z50-i100000",
+      "re": "0.25",
+      "im": "0",
+      "zoom": 50,
+      "iterations": 100000
+    }
+  ]
+}

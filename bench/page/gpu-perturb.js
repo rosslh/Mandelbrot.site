@@ -2,7 +2,7 @@
 // G3 precision prototype (bench only, never shipped): quadratic perturbation
 // with plain-f32 pixel deltas around a reference orbit at the view origin,
 // on WebGPU. Same module interface as client/js/gpu.js (createGpuLane,
-// gpuCovers, renderValues), so bench/src/gpu-check.mjs can gate it against
+// gpuLimit, renderValues), so bench/src/gpu-check.mjs can gate it against
 // the pinned anchor with `--module /bench/page/gpu-perturb.js`.
 //
 // It mirrors perturbation.rs's perturbed_escape_iterations_f64 step for step:
@@ -330,17 +330,18 @@ function tileCoordinateOffset(coordinate, tileZoom) {
   return coordinate * TILE_SPACE_SCALE * 2 ** -(tileZoom - 2) - 4;
 }
 
-export function gpuCovers(payload) {
+export function gpuLimit(payload) {
   const coloring = payload.coloring ?? {};
-  return (
+  const zoom = payload.bounds.zoom + payload.zoomOffset;
+  const isCovered =
     payload.power === 2 &&
     !coloring.distanceEstimate &&
     !coloring.atomDomain &&
     payload.imageWidth > 1 &&
     payload.imageHeight > 1 &&
-    payload.bounds.zoom + payload.zoomOffset >= 13 &&
-    payload.bounds.zoom + payload.zoomOffset <= 45
-  );
+    zoom >= 13 &&
+    zoom <= 45;
+  return isCovered ? null : "not covered";
 }
 
 // periodicity: 1 = per-iteration branchless check (default), 0 = none, N > 1

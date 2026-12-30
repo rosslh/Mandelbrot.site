@@ -15,7 +15,7 @@ import {
 import { isGpuAvailable } from "../../state/gpuPreference";
 import { tierLegendEntries } from "../../tierOverlay";
 import { useApp } from "../AppContext";
-import { SettingCheckbox, SettingNumberInput } from "../inputs";
+import { SettingCheckbox, SettingNumberInput, SettingSelect } from "../inputs";
 import { Panel, ResetButton } from "./Panel";
 
 // Ceiling on the supersampling rungs offered in the sidebar, as a multiple
@@ -109,9 +109,9 @@ function SupersamplingSelect(): JSX.Element {
   );
 }
 
-/** The GPU preference, with what the GPU is doing about it: "Active" while it
- * draws the current view, or why the setting turned itself off. */
-function GpuSetting(): JSX.Element | null {
+/** The renderer setting, with what it is doing about the current view (see
+ * MandelbrotMap.updateRendererStatus). Shown only where the GPU is usable. */
+function RendererSetting(): JSX.Element | null {
   const { map } = useApp();
   const [available, setAvailable] = useState(false);
 
@@ -123,25 +123,24 @@ function GpuSetting(): JSX.Element | null {
     return null;
   }
 
-  const active = map.store.signals.useGpu.value && map.gpuActiveSignal.value;
-
   return (
     <div class="mobile-hidden">
-      <div class="checkbox-wrapper">
-        <SettingCheckbox spec={settingSpec<CheckboxSpec>("useGpu")} />
+      <div class="input-wrapper">
         <label
-          for="useGpu"
-          title="Speeds up deep zooms, from 8.8e12 magnification. Needs power 2 and 1× supersampling. Everything else uses the CPU."
+          for="renderer"
+          title="Auto uses the GPU for deep zooms, where it is much faster. Either way, the CPU draws what the GPU can't."
         >
-          Use GPU when possible
+          Renderer
         </label>
-        {active && <span class="secondary">Active</span>}
+        <SettingSelect spec={settingSpec<SelectSpec>("renderer")}>
+          <option value="auto">Auto</option>
+          <option value="cpu">CPU</option>
+          <option value="gpu">GPU</option>
+        </SettingSelect>
       </div>
-      {map.gpuStoppedSignal.value && (
-        <div class="secondary" role="alert">
-          GPU stopped responding
-        </div>
-      )}
+      <div class="secondary" role="status">
+        {map.rendererStatusSignal.value}
+      </div>
     </div>
   );
 }
@@ -228,7 +227,7 @@ export function RenderSettingsPanel(): JSX.Element {
         </label>
         <SupersamplingSelect />
       </div>
-      <GpuSetting />
+      <RendererSetting />
       {showTierOverlayControl && (
         <div class="checkbox-wrapper mobile-hidden">
           <SettingCheckbox

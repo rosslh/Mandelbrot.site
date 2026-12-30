@@ -99,7 +99,7 @@ in step 4 and the two-lane deploy check in step 6. Still held:
 
 - turning the GPU on by default, on phones, or for exports and animations, and racing or
   splitting tiles between GPU and CPU (it is an opt-in setting: Ross, issue #58);
-- a tax, which includes any slowdown with the setting off;
+- a tax, which includes any slowdown with the renderer on CPU;
 - a new dependency, `@webgpu/types` included;
 - any change to the anchor, its pin or the statistical budgets;
 - any change to the wasm fallback lane's output;
@@ -268,12 +268,14 @@ ships, because users will not file a bug for a blank or wrong tile, they just le
 
 - `gpu-probe.mjs` exits 0, and the verdict and gates ran on that hardware adapter;
 - both lanes pass on the built dist: `npm run verify-e2e`, the correctness gates and the
-  smoke test (step 6) run once with the GPU setting on and once with it off (`?lane=gpu|wasm`
+  smoke test (step 6) run with the renderer set to CPU, Auto and GPU (`?lane=wasm|auto|gpu`
   on localhost). Also run once with Chrome `--disable-gpu` (no adapter), which proves feature
   detection falls back cleanly;
+- the whole-view check passes on the built dist (`lane-check --corpus`, see perf-experiment's
+  tool list): no tile lost and none that looks wrong, with all seven workers on the GPU;
 - the fallback works: under each injected failure (`lane-check --gpu-fail` with every mode it
   lists), every tile still renders, with no page error. When the GPU itself stops, rather than
-  one tile failing, the setting must also turn off;
+  one tile failing, the setting must also go to CPU;
 - GPU output for every view class the change turns on passes the statistical tier against
   the pinned anchor (shallower than the anchor/truth crossover) or the truth tier (past it),
   on the fixed corpus and the holdout;
@@ -317,11 +319,11 @@ LOG-only push, so check after each one:
 3. Confirm every `.wasm` file the new service worker lists returns 200, then run the smoke test
    again.
 
-Every smoke test in these steps runs three times, and all must pass: as is (the GPU setting is
-off by default), with `--no-gpu` (no adapter), and with `--use-gpu --expect-lane gpu` on a
+Every smoke test in these steps runs three times, and all must pass: as is (the renderer is CPU
+by default), with `--no-gpu` (no adapter), and with `--use-gpu --expect-lane gpu` on a
 covered view, which confirms the deployed GPU renderer is drawing tiles:
 `'https://mandelbrot.site/?re=-1.7723767931915395&im=0.00439357468238466&z=47&i=800'`. That last
-run fails on a deploy from before 2026-12-29, which had no such setting.
+run fails on a deploy from before 2026-12-30, which had no such setting.
 
 Revert only on evidence that this push broke the site: a smoke test (either lane) passed before
 the push and fails after it, on a ship. Then revert the commit on `main` and push the revert. That is in

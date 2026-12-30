@@ -83,16 +83,19 @@ Decided by Ross 2026-11-12 (LOG entry of the same date). The wasm lanes have
 had their byte-exact headroom mined (see the settled verdicts below); the
 next large wins are expected from rendering tiles on the GPU.
 
-**How it ships (Ross, issue #58; LOG 2026-12-29): an opt-in setting, "Use GPU
-when possible", off by default.** So the wasm lanes stay the default renderer
-for every visitor, and a GPU win reaches only those who turn the setting on.
+**How it ships (Ross, issue #58; LOG 2026-12-30): a setting, "Renderer", with
+the options Auto, CPU (the default) and GPU.** So the wasm lanes stay the
+default renderer for every visitor, and a GPU win reaches only those who
+choose GPU or Auto.
 
-- **What the GPU draws** is decided by `gpuCovers` in
-  `client/js/gpuSupport.js`: power 2, standard coloring, 200 px tiles (1×
-  supersampling), budget ≤ 100,000, and pixel spacing from just below 2^-50 to
-  2^-65.5 (z46–z60). It starts where the wasm switches to perturbation, a
-  constant in code and so the same on every device; the size of the win is
-  not. Everything else is wasm, the setting on or not.
+- **What the GPU can draw** is decided by `gpuLimit` in
+  `client/js/gpuSupport.js`, which also words the reason shown under the
+  setting: power 2, standard coloring, 200 px tiles (1× supersampling), budget
+  ≤ 100,000, and pixel spacing down to 2^-65.5 (z60). There is no shallow
+  limit. GPU draws all of that, even where it is slower.
+- **Auto** also asks `prefersGpu`: spacing below 2^-50 (z46 and up), where the
+  wasm switches to perturbation. That is a constant in code and so the same on
+  every device; the size of the win is not.
 - **Only on-screen tiles ask for the GPU.** Exports and animations always
   use wasm, so their output never depends on a device setting. The setting is
   hidden without a hardware adapter and on phones.
@@ -101,17 +104,22 @@ for every visitor, and a GPU win reaches only those who turn the setting on.
 - **GPU work is split into jobs** of at most `MAX_JOB_STEPS`, two queued per
   tile, so a slow GPU stays under the ~2 s driver watchdog. Don't raise it for
   speed on the M1 Pro alone.
-- **A dead GPU turns the setting off.** If it won't start, is lost while
+- **A job can vanish without an error.** macOS aborts jobs that hold the GPU
+  too long and Chrome does not tell the page, so the kernel tags every word
+  with the tile it belongs to and checks the tags after readback. Keep that
+  true of every new buffer and pass: nothing may be readable that this tile
+  did not write. It happens only with several workers on the GPU, which
+  gpu-check cannot see, so run the whole-view check below.
+- **A dead GPU sets the renderer to CPU.** If it won't start, is lost while
   rendering or makes no progress for 15 s, wasm finishes the view and the
-  setting stays off until the user turns it back on. A single failed tile
-  just falls back to wasm.
+  setting stays on CPU until the user changes it. A single failed tile, a
+  lost job included, just falls back to wasm.
 - **Settled, needs Ross to re-open:** turning the GPU on by default; racing
   the GPU against the CPU or splitting a view between them (rejected as more
-  machinery than a fixed cutoff needs; revisit only if the cutoff proves wrong
-  on other devices).
-- **Changing coverage changes the interface.** The setting's tooltip
-  (`RenderSettingsPanel.tsx`) states the starting magnification, power and
-  supersampling, so update it in the same change.
+  machinery than Auto's fixed cutoff needs; revisit only if the cutoff proves
+  wrong on other devices).
+- **Changing coverage changes the interface.** The status line gets its
+  reasons from `gpuLimit`, so change them there.
 
 - **Role: final tiles, not previews.** Where a hardware WebGPU adapter is
   available, the GPU renders the tile the user keeps. Its output is judged
@@ -141,9 +149,9 @@ for every visitor, and a GPU win reaches only those who turn the setting on.
   (2026-11-12), so they are not held. Each must pass improve-performance's
   "GPU ship gates", including both lanes, an injected GPU failure, and the
   two-lane live smoke test after deploy. Widen coverage one view class at a
-  time, which keeps every step small enough to verify and to revert, and only
-  for classes where the GPU also wins end to end. With the setting off,
-  nothing may change: no tax, no GPU work beyond the check for an adapter.
+  time, which keeps every step small enough to verify and to revert, and Auto's
+  only for classes where the GPU also wins end to end. With the renderer on
+  CPU, nothing may change: no tax, no GPU work beyond the check for an adapter.
   Anything outside the policy (on by default, anchor or budget changes, a
   wasm-lane output change, a new dependency, a tax) is still held.
 
@@ -229,10 +237,21 @@ including the tier reported to tierOverlay.
   - `gpu-periodicity` (G3 prototype loop and Mariani configs, timed and
     output-checked against no periodicity; `--pool 7` for production's
     one-device-per-worker shape, `--deep` for the z36–z48 grids);
-  - `lane-check` and run-e2e `:gpu`/`:wasm` on built dists. Both use the
-    localhost-only `?lane=gpu|wasm`, which overrides the setting for one load
-    without saving it. `gpuFail=shader|start-hang|lost|render-hang|tile`
-    injects a failure (`client/js/state/gpuPreference.ts`).
+  - `lane-check`, the whole-view check: the built app draws each view with all
+    seven workers on the GPU and again on the CPU, and the check fails if the
+    CPU had to redraw a tile or the pictures differ in structure. Run it after
+    any kernel, job-size or worker change, with nothing else on the GPU:
+
+    ```sh
+    node src/build-dist.mjs gpu-dist
+    node src/lane-check.mjs gpu-dist --corpus corpus/gpu-views.json --expect gpu --rounds 3
+    ```
+
+    With `--gpu-fail` it injects a failure instead (a lost job, a crash, a
+    hang), and with `--lane` it checks the other settings;
+  - run-e2e `:gpu`/`:auto`/`:wasm` on built dists. Like lane-check it uses the
+    localhost-only `?lane=auto|gpu|wasm`, which overrides the setting for one
+    load without saving it (`client/js/state/gpuPreference.ts`).
 - **The anchor is f64 direct, so its own precision runs out with depth**
   (53 − log2(1/spacing) sub-pixel bits). From about z35 it is less accurate
   than an f32-perturbation GPU kernel, and its coordinate rounding comes out
@@ -678,8 +697,9 @@ policy above. Replace these estimates with measurements as items run.
   - the Metal backend reassociates floats, so error-free transforms need an
     opaque XOR barrier on every intermediate.
 - **G3. GPU perturbation, quadratic (the big one).** **Shipped behind the
-  setting 2026-12-29** (LOG): z46–z60. What is left is at the end of this
-  item; the rest is how it got here. **Prototype measured
+  setting 2026-12-29** (LOG) for z46–z60, and from z0 since 2026-12-30. What
+  is left is at the end of this item; the rest is how it got here.
+  **Prototype measured
   2026-11-15 (LOG):** `bench/page/gpu-perturb.js`, gated with `gpu-check
   --module`, uses a BigInt orbit in JS, stored as f32 hi+lo. A hi-only
   orbit shifts whole tiles one way, because Z_n's rounding is common to
@@ -762,17 +782,22 @@ policy above. Replace these estimates with measurements as items run.
   candidates was not worth its cost). Both LOG 2026-11-30.
   **Open, in order:**
   1. **slower GPUs are unmeasured.** Every number is from one M1 Pro. The
-     job size, the 15 s timeout and the z46 start need a run on integrated
+     job size, the 15 s timeout and Auto's z46 start need a run on integrated
      graphics, ideally on Windows;
   2. **supersampled and high-DPI tiles** (400 px and up) were never gated.
-     wasm switches a level or two earlier there, so the z range moves too;
+     wasm switches a level or two earlier there, so Auto's range moves too;
   3. **smaller jobs without the idle GPU.** A job waits for its slowest pixel,
-     so splitting costs 10% on grid-z47. Jobs that cap iterations and resume
-     from saved state, rather than cap pixels, would keep every pixel busy;
-  4. **z33–z45** stays wasm: accurate enough, but slower end to end on
-     grid-z45 (+11%, 2026-12-10). Only a high-iteration class could win there.
-  5. bindings 1–8 use the default storage-buffer limit; a ninth needs
-     `requiredLimits`.
+     and jobs are 2^28 steps since 2026-12-30, because macOS drops bigger
+     ones. That costs 2–42% on heavy views against 2^29. Jobs that cap
+     iterations and resume from saved state, rather than cap pixels, would
+     keep every pixel busy;
+  4. **z0–z45 is wasm in Auto**, and GPU only when the user picks GPU: the
+     colors hold up there (LOG 2026-12-30) but it is slower end to end on
+     heavy grids. Only a class where it wins belongs in Auto.
+  5. **past z60** is held for Ross (LOG 2026-12-30): one constant,
+     `MIN_GPU_PIXEL_SPACING`;
+  6. seven of the eight storage buffers a stage gets by default are in use; a
+     ninth needs `requiredLimits`.
 
   **The truth tier ignores differences nobody can see (Ross, 2026-12-29).**
   An escaper within truth.json's `invisibleDelta` (1e-4 iterations) of truth
@@ -786,7 +811,10 @@ policy above. Replace these estimates with measurements as items run.
   The pf64-vs-truth question is
   no longer a blocker: f64 perturbation emulated in JS matches truth
   (39,931/40,000 exact on user-z48-i800), so wasm pf64's error is a wasm
-  implementation bug, a wasm-lane accuracy item whose fix is held.
+  implementation bug, a wasm-lane accuracy item whose fix is held. Cause found
+  2026-12-30 (LOG): `parse_decimal` cuts a coordinate to the bits its digit
+  count implies. Until that is fixed, add zeros to a short coordinate before
+  reading the wasm lane as right or wrong at depth.
 - **G4. Multibrot exponents on the GPU** (the e52 view): the general-exponent
   perturbation step, at the depths the setting covers.
 - **G5. Deep tiers (float-exp, z ≥ 250).** Extended-exponent or rescaled

@@ -1,6 +1,6 @@
-// WebGPU tile renderer: the worker-side chunk behind the "Use GPU when
-// possible" setting (issue #58). Loaded only when a worker is first asked for
-// a GPU tile, so loads that never use the GPU pay nothing for it.
+// WebGPU tile renderer: the worker-side chunk behind the "Renderer" setting
+// (issue #58). Loaded only when a worker is first asked for a GPU tile, so
+// loads that never use the GPU pay nothing for it.
 //
 // Owns the device and its failure policy; the kernel itself is gpuPerturb.js.
 // It returns a tile's escape values, which worker.js colors through the wasm
@@ -11,12 +11,12 @@
 // is thrown to the tile layer, which renders that tile through wasm. Errors
 // that mean the GPU itself is unusable (it would not start, was lost while
 // rendering, or stopped making progress) are GpuStoppedErrors, which also
-// turn the setting off.
+// set the renderer to CPU.
 
 import { createPerturbKernel } from "./gpuPerturb.js";
 import { requestHardwareAdapter } from "./gpuSupport.js";
 
-export { gpuCovers } from "./gpuSupport.js";
+export { gpuLimit, prefersGpu } from "./gpuSupport.js";
 
 // How long the GPU may go without starting, or without finishing a job,
 // before it counts as hung. Both take milliseconds on a fast GPU, but a slow

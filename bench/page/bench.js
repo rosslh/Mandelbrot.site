@@ -206,6 +206,9 @@ window.benchReady = (async () => {
     return btoa(binary);
   };
 
+  window.recolorVariant = (variantIndex, values, coloring) =>
+    variants[variantIndex].recolor_tile(values, coloring);
+
   window.getTile = (variantIndex, args) => {
     const data = variants[variantIndex].get_mandelbrot_image_precise(...args);
     let binary = "";

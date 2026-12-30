@@ -112,7 +112,7 @@ async function main() {
     for (const benchCase of cases) {
       const payload = request(benchCase);
       const covered = await session.page.evaluate(
-        (p) => window.gpuModule.gpuCovers(p),
+        (p) => window.gpuModule.gpuLimit(p) === null,
         payload,
       );
       const work =

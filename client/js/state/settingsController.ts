@@ -182,6 +182,10 @@ export function commitSelectSetting(
 ) {
   if (spec.control === "select") {
     map.config[spec.key] = raw;
+    if (spec.key === "renderer") {
+      map.applyRendererChange();
+      return;
+    }
   } else {
     map.config[spec.key] = Number(raw);
   }
@@ -201,10 +205,6 @@ export function commitCheckboxSetting(
     if (map.config.paletteAutoFit) {
       map.refitPaletteAndRecolor();
     }
-    return;
-  }
-  if (spec.key === "useGpu") {
-    map.applyGpuSettingChange();
     return;
   }
   if (spec.key === "showTierOverlay") {
@@ -283,7 +283,7 @@ export const RESET_SPECS: ResetSpec[] = [
       "maxIterations",
       "power",
       "supersampling",
-      "useGpu",
+      "renderer",
       "showTierOverlay",
     ],
     apply: (map, changedKeys) => {
@@ -298,8 +298,8 @@ export const RESET_SPECS: ResetSpec[] = [
         return;
       }
       // The rest apply themselves as cheaply as toggling them does.
-      if (changedKeys.includes("useGpu")) {
-        map.applyGpuSettingChange();
+      if (changedKeys.includes("renderer")) {
+        map.applyRendererChange();
       }
       if (changedKeys.includes("showTierOverlay")) {
         map.applyTierOverlayToggle();

@@ -4914,3 +4914,160 @@ cycles.
 0 → 1e-4 → 1e-3: uniform shift 2e-4 31 → 31 → 0; shift 1e-3 35 → 35 → 25;
 scale by 1 + 1e-6 35 → 32 → 8; 10×10 fill 35 → 35 → 35. A uniform shift below
 1e-4 is no longer seen, by design.
+
+## 2026-12-30 — SHIPPED: the GPU setting becomes "Renderer: Auto / CPU / GPU" with no shallow limit; the version shipped on 2026-12-29 could lose blocks on heavy deep views, now detected and made rare; deltas and orbits get their full f32 range
+
+Machine: Apple M1 Pro (8 cores), Chrome for Testing 136, WebGPU adapter
+`apple / metal-3`. One Apple GPU. Timings were taken at load 2–12 unless
+noted, so read them as measurements, not verdicts.
+
+**The shipped version could draw black blocks.** With "Use GPU when possible"
+on, the 2026-12-29 build sometimes left 20 px blocks black, permanently and
+with no error. Measured on whole views, seven workers: grid-z47-i50000 3 of 14
+loads (8, 26 and 78 black blocks), grid-z48-i48000 0 of 11, grid-z48-i20000 0
+of 6. The setting is off by default, and grid-z47 is among the heaviest views in
+the corpus.
+- **Cause.** macOS aborts a GPU job that keeps the screen waiting. Chrome does
+  not tell the page: that job's writes and uploads are lost and later jobs run
+  as if nothing happened. The tile then showed whatever the buffer held.
+- **Why the gate missed it.** gpu-check draws one tile at a time. The app has
+  seven workers sharing the GPU, so a job waits for six others. lane-check did
+  load whole views, but only counted tiles and never looked at the pictures.
+
+**Every lost job is now detected** (`gpuPerturb.js`). Each tile has a sequence
+number, and every word the shader writes (pixels, block states) carries it.
+The second wave also checks that this tile's uploads arrived. After readback
+one word with another tile's number, or none, throws "GPU job lost": the
+worker drops its GPU buffers and the CPU redraws that tile. The setting stays
+as it was.
+- With the first, classify, a middle or the last job dropped, or any one
+  upload lost, the old kernel returned wrong tiles without an error (22,111 to
+  37,635 of 40,000 pixels wrong) and the new one threw in every case where
+  there was such a job to drop.
+- The sequence number wraps after 32,767 tiles; 32,770 tiles in a row gave no
+  wrong pixel.
+- Output is otherwise identical to the untagged kernel on 22 views (z1–z195).
+  Cost: +0.7–2.1% on heavy tiles, within noise on light ones.
+
+**Job size: 2^30 → 2^28 steps.** Loads with a lost tile / loads (tiles lost),
+median ms, seven workers, two jobs queued per tile:
+
+| view | 2^30 | 2^29 | 2^28 | 2^27 | 2^26 |
+|---|---|---|---|---|---|
+| hold-z26-6af01b00 | 6/6 (88) 4131 | 2/6 (3) 4761 | 0/6 4866 | 0/6 4934 | 0/2 6498 |
+| grid-z28-i50000 | 2/6 (2) 4542 | 0/6 4719 | 0/6 5035 | 0/6 6465 | 0/2 10770 |
+| grid-z47-i50000 | 3/6 (3) 7191 | 0/6 4701 | 0/6 5032 | 0/6 6346 | 0/2 11033 |
+| cusp-z50-i100000 | 1/6 (1) 2419 | 0/6 2523 | 0/6 3039 | 0/6 4755 | 0/2 9317 |
+| z28 at i100000 | 1/6 (1) 6931 | 0/6 7839 | 0/6 10981 | – | – |
+| z47 at i100000 | 0/6 6402 | 0/6 7447 | 0/6 10594 | 0/6 19081 | – |
+| grid-z48-i48000 | 0/6 2537 | 0/6 2583 | 0/6 3212 | – | – |
+| grid-z36-i51200 | 0/6 763 | 0/6 858 | 0/6 1028 | – | 0/2 1849 |
+| hold-z20-cc05568d | 0/6 1535 | 0/6 1577 | 0/6 1955 | 0/6 2667 | – |
+
+- Queueing one job per tile instead of two did not help: at 2^29 it still lost
+  24 tiles over 15 of 30 loads of the z26 view, where 2^28 with two lost none
+  in 30. 2^28 has lost nothing in over 150 loads.
+- A redraw costs 2–5 s on grid-z47 (4.6 → 6.5–9.8 s with one lost tile) and
+  nothing measurable at z26, z28 or the cusp.
+
+**Kernel accuracy, found while testing outside z46–z60.**
+- f32 flushes numbers below 2^-126 to zero, which wiped out small deltas:
+  from z126 up to 98–100% of a tile was noticeably wrong. Deltas are now
+  scaled by 2^100 (worst tile under 8%).
+- Orbit values and escape margins were cut off at a fixed 2^-60. They now keep
+  f32's full relative precision: tiles on a level line pass 84/84 (were
+  56/84) and 42/42 (14/42), minibrots at z124–z126 go from 39–88% noticeable
+  to 0.8–1.8%.
+- Together about 5% slower on heavy grids.
+
+**Shallow views, gpu-check, no budget changed.** 60 fresh views a band
+(seeds `renderer-2026-12-29-<band>` at `--far 0` and `renderer-2026-12-29b-<band>` at
+`--far 3`), judged as the gate does; "noticeable" is the share of pixels whose default
+color differs from the reference by ΔE > 2.3, median / 90th percentile / worst:
+
+| band | GPU passes | CPU passes | GPU noticeable % | CPU noticeable % |
+|---|---|---|---|---|
+| z0–2 | 60 | 60 | 0.05 / 0.20 / 0.33 | 0 / 0 / 0.01 |
+| z3–8 | 60 | 60 | 0.13 / 0.43 / 1.03 | 0 / 0.01 / 0.06 |
+| z9–14 | 60 | 60 | 0.31 / 8.3 / 14.9 | 0 / 0.7 / 2.7 |
+| z15–20 | 60 | 60 | 2.1 / 17.4 / 41.9 | 0.06 / 4.3 / 16.3 |
+| z21–26 | 59 | 60 | 0.14 / 18.8 / 64.2 | 0.01 / 6.7 / 46.4 |
+| z27–32 | 59 | 58 | 0.04 / 8.3 / 34.0 | 0.01 / 5.4 / 24.0 |
+| z33–39 | 59 | 48 | 0 / 6.8 / 29.6 | 0.01 / 5.1 / 29.4 |
+| z40–45 | 58 | 22 | 0.06 / 5.5 / 16.9 | 2.8 / 20.1 / 52.6 |
+
+- GPU failures, all five at `--far 3`: hold-z26-6af01b00 (flip blob 33, block
+  interior 16.4%), hold-z32-af42fbd7 (KS 0.0287), hold-z34-d5b8120a (drift
+  2.37%), hold-z44-4121d770 (KS 0.0130), hold-z45-4b00d482 (signs
+  +13228/−15175). Synthetic views 201/204 (CPU 200): axis-needle19-z10,
+  axis-p2joint-z5 and heavy-cusp-z8 fail. Far outside the set 6/6.
+- The z46–z60 regression on the final kernel: 398/400, the same two known
+  failures. **Those seeds hold nothing deeper than z48**, because the sampler
+  runs out of views, and the same is true of the earlier "z46–z60" results.
+  z49–z60 rests on made-up views: 32 at z51–z60 and 30 more at z50–z60, all
+  passing.
+
+**Whole views, default colors, GPU against CPU** (35 views, z0–z45, 1600×900).
+The differences are speckle in chaotic areas, where neither lane is right to
+the pixel, and these, left as they are:
+- z45-43b97d4f is tinted (ΔE 3.2 in calm areas) because the CPU is off: its
+  palette runs to 2924, the GPU's to 2829, truth to 2831;
+- small palette shifts at z43-68e6cae2 (CPU 1225, GPU 1271, truth 1240) and
+  z41-08ecbea8 (CPU 1669, GPU 1692, truth 1623);
+- z0-6a7c9e29: about 16 pixels on the real needle turn black on the GPU. Truth
+  agrees with the CPU.
+
+**The wasm lane loses digits of a short coordinate (not fixed, held).** At z60
+on re 0.33260077192171966, im 0.5745793274081237 the CPU draws the view 427 px
+too high; the GPU matches truth. `parse_decimal` (`perturbation.rs`) converts
+with `to_binary()`, which keeps only as many bits as the typed digits imply
+and cuts off the rest: 56 bits for that `im`, which predicts 426.6 px. Adding
+zeros to the coordinates fixes it: pixels off truth go from 100% to 0.40% at
+z60, and at z48 from 99.9% to 0.19%, a pass, where the GPU still has 27%.
+- This is most of the open "wasm pf64 is off the truth" item (2026-11-17,
+  2026-11-18). The holdout views have 15–18 digits: on 43 of them the CPU
+  passes 10 as written and 40 with zeros added, the last three all at z46.
+- Reachable from a hand-shortened or outside link. Coordinates the app writes
+  carry 32 spare bits (`decimalDigitsForZoom`), so they should not show it.
+- On an affected link the lanes disagree: Auto's picture jumps when it changes
+  hands, and a CPU redraw of a lost tile does not line up.
+- The fix changes wasm output, so it is Ross's call.
+
+**The setting.** "Renderer" has Auto, CPU (default) and GPU. GPU draws every
+view it can (`gpuLimit`: power 2, standard coloring, 1× supersampling, at most
+100,000 iterations, down to 2^-65.5). Auto adds `prefersGpu`, today's rule
+(below 2^-50, z46 up). A line under it says who is drawing and why. A saved
+"Use GPU when possible" becomes Auto. When the GPU stops, the setting goes to
+CPU.
+
+GPU / CPU, ms for the whole view at 2^28 (medians of 3, CPU once): z0 231/262,
+default 394/383, z20-cc05568d 1981/826, z26-6af01b00 4848/1742, grid-z28
+5051/3205, grid-z36 1060/548, grid-z47 5071/43238, grid-z48-i48000 3266/14468,
+cusp-z50 2968/4690. So GPU at shallow depth is about even on light views and
+up to 2.8× slower on heavy ones, which is why Auto starts at z46.
+
+**Checks.** The new whole-view check (`lane-check --corpus
+corpus/gpu-views.json`, 9 views × 3 loads) passes with no lost tile and fails
+on the 2^30 kernel's z26 view (789–808 bad blocks). lane-check also passes for
+CPU, Auto at z5/z45 (wasm) and z46/z47 (gpu), GPU at z0–z60, z61 (wasm), no adapter
+and all nine injected failures. It fails on the short coordinate above at z60,
+where the CPU is wrong. verify-e2e 8/8, cargo test 103 passed. CPU
+mode against the previous commit, 6 views × 15 rounds: +0.2%, and +0.2% for a
+second copy of the old build. A UI run (options, status texts, reset, saved
+value, old value, phone, no adapter, crash and retry, fast panning) passed 66
+of 67 checks; the other, one picture that differed from its redraw after a fast
+pan (ΔE 32.6 in one block), did not come back in 18 tries and is unexplained.
+
+lane-check now starts a browser per load. puppeteer 24 can match a late error
+from a closed page to an unrelated call, which crashed long runs.
+
+**Past z60, held for Ross.** The edge stays at 2^-65.5
+(`MIN_GPU_PIXEL_SPACING`). On the fixed kernel: z61–80 37/38, z81–100 26/31,
+z101–118 27/32, z119–140 40/52, z141–205 28/43 (every failure a sign imbalance
+only), z212 4/5, z218 2/5, z224–240 0/15 (broken). Long real deep views 12/21
+(nine sign-only), minibrots 4/8. If it is ever moved, 2^-200 (z195) is as far
+as this supports.
+
+**Not covered.** No other GPU, integrated graphics, Windows, phone, or
+high-DPI and supersampled tiles. The job size is tuned to one M1 Pro; a slower
+GPU may still lose jobs, which cost time but no longer pixels.
