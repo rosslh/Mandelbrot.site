@@ -309,6 +309,26 @@ class RegionRenderer {
     )) as MandelbrotResponse;
   }
 
+  /** Renders the region only to measure its escape values: the response's
+   * image is empty. For the standard coloring method. */
+  async measureRegion(
+    bounds: TileRect,
+    imageWidth: number,
+    imageHeight: number,
+  ): Promise<MandelbrotResponse> {
+    const request: CalculateRequest = {
+      type: "calculate",
+      payload: {
+        ...this.buildPayload(bounds, imageWidth, imageHeight, true),
+        includeImage: false,
+      },
+    };
+
+    return (await this.map.pool.queue((workerTask) =>
+      workerTask(request),
+    )) as MandelbrotResponse;
+  }
+
   /** Renders one tile of an animation keyframe and returns the RGB bytes of
    * the frame pieces it covers (see keyframes.ts). `pixelRatio` is how many
    * samples span one displayed pixel at the keyframe's zoom. */
@@ -323,23 +343,27 @@ class RegionRenderer {
     const request: KeyframeTileRequest = {
       type: "keyframeTile",
       payload: {
-        render: this.buildPayload(
-          bounds,
-          tile.columns,
-          tile.rows,
-          true,
-          undefined,
-          // Only the coloring method matters here: the pieces are colored
-          // from the escape values and the tile's own image is discarded, so
-          // leave out the adjustments that are slow to apply.
-          {
-            ...colorings[0].coloring,
-            shiftHueAmount: 0,
-            saturateAmount: 0,
-            lightenAmount: 0,
-          },
-          pixelRatio,
-        ),
+        render: {
+          ...this.buildPayload(
+            bounds,
+            tile.columns,
+            tile.rows,
+            true,
+            undefined,
+            // Only the coloring method matters here: the pieces are colored
+            // from the escape values. The fixed-palette methods color the
+            // tile's own image regardless, so leave out the adjustments that
+            // are slow to apply.
+            {
+              ...colorings[0].coloring,
+              shiftHueAmount: 0,
+              saturateAmount: 0,
+              lightenAmount: 0,
+            },
+            pixelRatio,
+          ),
+          includeImage: false,
+        },
         tile,
         colorings,
         frameWidth,

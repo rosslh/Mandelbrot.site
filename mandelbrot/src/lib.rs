@@ -3,6 +3,7 @@
 mod float_exp;
 mod nucleus;
 mod perturbation;
+mod sample_average;
 mod utils;
 
 use once_cell::sync::Lazy;
@@ -2491,7 +2492,11 @@ fn smoothed_escape_value(
         let exponent_ln = f64::from(exponent).ln();
 
         // See: https://iquilezles.org/articles/msetsmooth/
-        f64::from(escape_iterations) - ((z.norm().ln() / *ESCAPE_RADIUS_LN).ln() / exponent_ln)
+        // Half the log of the squared norm rather than the log of the norm: the
+        // norm is a `hypot` call, which wasm emulates in software and which
+        // took a fifth of the time of a shallow render.
+        let norm_ln = 0.5 * z.norm_sqr().ln();
+        f64::from(escape_iterations) - ((norm_ln / *ESCAPE_RADIUS_LN).ln() / exponent_ln)
     } else {
         f64::from(escape_iterations)
     }
@@ -2617,6 +2622,8 @@ fn color_from_escape_result(
 /// - `palette_max_iter`: The maximum iteration count for the color palette range.
 /// - `palette_cdf`: Optional histogram-equalization lookup table (see
 ///   `apply_palette_cdf`); `None` keeps the linear mapping.
+/// - `include_image`: Whether to color the pixels; without it the tile's image
+///   is empty.
 ///
 /// # Returns
 /// The rendered tile: RGBA bytes, per-pixel smoothed escape values, and the
@@ -2641,8 +2648,13 @@ fn render_mandelbrot_set(
     palette_max_iter: i32,
     palette_cdf: Option<&[f32]>,
     palette_offset: f64,
+    include_image: bool,
 ) -> RenderedTile {
-    let output_size: usize = image_width * image_height * NUM_COLOR_CHANNELS;
+    let output_size: usize = if include_image {
+        image_width * image_height * NUM_COLOR_CHANNELS
+    } else {
+        0
+    };
     let mut img: Vec<u8> = vec![0; output_size];
     let mut values: Vec<f32> = vec![f32::INFINITY; image_width * image_height];
     let mut stats = TileIterationStats::default();
@@ -2669,6 +2681,9 @@ fn render_mandelbrot_set(
             smooth_coloring,
         );
         values[pixel_index] = smoothed_value as f32;
+        if !include_image {
+            return;
+        }
 
         let pixel = color_from_smoothed_value(
             smoothed_value,
@@ -2797,6 +2812,7 @@ fn generate_mandelbrot_set_image(
     color_cycles: u32,
     palette_cdf: Option<&[f32]>,
     palette_offset: f64,
+    include_image: bool,
 ) -> RenderedTile {
     let (palette, should_reverse_colors, palette_is_cyclic) =
         get_color_palette(color_scheme, reverse_colors);
@@ -2828,6 +2844,7 @@ fn generate_mandelbrot_set_image(
         palette_max_iter,
         palette_cdf,
         palette_offset,
+        include_image,
     )
 }
 
@@ -3211,6 +3228,7 @@ pub fn get_mandelbrot_set_image(
         // palette offset.
         None,
         0.0,
+        true,
     )
     .image
 }
@@ -3297,6 +3315,9 @@ fn render_tile_precise(
     // Unlike the equalization table it applies in every mode — the
     // fixed-palette modes repeat and shift their palette the same way.
     palette_offset: f64,
+    // Whether to color the pixels. The fixed-palette modes always do: there
+    // the coloring is a small part of the work.
+    include_image: bool,
 ) -> RenderedTile {
     let pixel_spacing =
         perturbation::pixel_spacing(tile_x_min, tile_x_max, tile_zoom, zoom_offset, image_width)
@@ -3393,6 +3414,7 @@ fn render_tile_precise(
             color_cycles,
             palette_cdf,
             palette_offset,
+            include_image,
         );
     }
 
@@ -3478,7 +3500,11 @@ fn render_tile_precise(
     let max_iterations_threshold =
         f64::from(palette_max_iter).max(min_iterations_threshold + f64::EPSILON);
 
-    let output_size: usize = image_width * image_height * NUM_COLOR_CHANNELS;
+    let output_size: usize = if include_image {
+        image_width * image_height * NUM_COLOR_CHANNELS
+    } else {
+        0
+    };
     let mut img: Vec<u8> = vec![0; output_size];
     let mut values: Vec<f32> = vec![f32::INFINITY; image_width * image_height];
     let mut stats = TileIterationStats::default();
@@ -3495,6 +3521,9 @@ fn render_tile_precise(
             smooth_coloring,
         );
         values[pixel_index] = smoothed_value as f32;
+        if !include_image {
+            continue;
+        }
 
         let pixel = color_from_smoothed_value(
             smoothed_value,
@@ -3594,6 +3623,7 @@ pub fn get_mandelbrot_image_precise(
         // palette offset.
         None,
         0.0,
+        true,
     )
     .image
 }
@@ -3776,6 +3806,10 @@ pub struct TileRenderOptions {
     /// affects the RGBA bytes), so changing it requires a re-render.
     smooth_coloring: bool,
     include_values: bool,
+    /// Whether the caller wants the RGBA bytes. Renders that only read the
+    /// escape values skip the coloring, and get an empty image.
+    #[serde(default = "default_include_image")]
+    include_image: bool,
     coloring: ColoringOptions,
     /// Render pixels per displayed pixel — the supersampling factor. Distance
     /// estimates are measured against the displayed pixel's spacing so the
@@ -3788,6 +3822,10 @@ pub struct TileRenderOptions {
 
 fn default_pixel_ratio() -> f64 {
     1.0
+}
+
+fn default_include_image() -> bool {
+    true
 }
 
 impl TileRenderOptions {
@@ -3840,6 +3878,7 @@ pub fn render_tile(options: JsValue) -> Result<MandelbrotTile, JsValue> {
         options.coloring_method(),
         options.coloring.effective_palette_cdf(),
         options.coloring.effective_palette_offset(),
+        options.include_image,
     );
 
     Ok(MandelbrotTile::from_rendered(
@@ -3984,6 +4023,7 @@ pub fn get_mandelbrot_tile_precise(
         // palette offset.
         None,
         0.0,
+        true,
     );
 
     MandelbrotTile::from_rendered(rendered, include_values)

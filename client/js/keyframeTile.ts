@@ -13,6 +13,32 @@ import { steadyFrameColoring } from "./steadyColors";
 
 type Recolor = (values: Float32Array, coloring: ColoringOptions) => Uint8Array;
 
+/** A tile's samples as entries in a color table; the last entry is for samples
+ * inside the set. Lives on the wasm side (mandelbrot/src/sample_average.rs),
+ * where going through every sample is much faster than here. */
+type IndexedSamples = {
+  /** The value each entry stands for. */
+  entry_values(): Float32Array;
+  /** The average color of each output pixel, given each axis's filter. */
+  average(
+    table: Float32Array,
+    acrossStarts: Uint32Array,
+    acrossWeights: Float32Array,
+    downStarts: Uint32Array,
+    downWeights: Float32Array,
+  ): Float32Array;
+  free(): void;
+};
+
+/** Sorts samples into `size` entries, spaced evenly when the values are already
+ * in 0..1 (`isNormalized`). */
+type IndexSamples = (
+  values: Float32Array,
+  columns: number,
+  isNormalized: boolean,
+  size: number,
+) => IndexedSamples;
+
 // Colors are looked up in a table per tile and frame, which is far cheaper
 // than coloring every sample for every frame. The entries needed grow with
 // how often the palette repeats.
@@ -41,62 +67,15 @@ const FROM_LINEAR = Float32Array.from(
   },
 );
 
-/** A tile's samples as entries in a color table. The last entry is for
- * samples inside the set. */
-type IndexedSamples = {
-  indices: Uint16Array;
-  // The value each entry stands for.
-  entryValues: Float32Array;
-};
+const BYTE_FROM_LINEAR = Uint8ClampedArray.from(FROM_LINEAR);
 
-/** Sorts samples into table entries. Escape values get entries that widen
- * with the distance from the tile's lowest one: a few samples near the set
- * can be far above the rest, and must not cost those their precision. Values
- * already in 0..1 (`isNormalized`) are spaced evenly. */
-function indexSamples(
-  values: Float32Array,
-  isNormalized: boolean,
-  size: number,
-): IndexedSamples {
-  let lowest = Infinity;
-  let highest = -Infinity;
-  for (let i = 0; i < values.length; i++) {
-    const value = values[i];
-    if (Number.isFinite(value)) {
-      lowest = Math.min(lowest, value);
-      highest = Math.max(highest, value);
-    }
-  }
-
-  const last = size - 1;
-  const span = highest > lowest ? highest - lowest : 0;
-  const logSpan = Math.log1p(span);
-  const entryValues = new Float32Array(size + 1);
-  for (let entry = 0; entry < size; entry++) {
-    const along = entry / last;
-    entryValues[entry] = Number.isFinite(lowest)
-      ? lowest + (isNormalized ? along * span : Math.expm1(along * logSpan))
-      : 0;
-  }
-  entryValues[size] = Infinity;
-
-  const linearScale = span > 0 ? last / span : 0;
-  const logScale = span > 0 ? last / logSpan : 0;
-  const indices = new Uint16Array(values.length);
-  for (let i = 0; i < values.length; i++) {
-    const value = values[i];
-    if (!Number.isFinite(value)) {
-      indices[i] = size;
-    } else if (isNormalized) {
-      indices[i] = Math.round((value - lowest) * linearScale);
-    } else {
-      indices[i] = Math.round(Math.log1p(value - lowest) * logScale);
-    }
-  }
-  return { indices, entryValues };
+/** The index of a linear-light value in the tables above. */
+function linearStep(linear: number): number {
+  return Math.trunc(Math.min(1, linear) * FROM_LINEAR_STEPS + 0.5);
 }
 
-/** The linear-light color of every table entry in a frame. */
+/** The linear-light color of every table entry in a frame, as four floats: the
+ * averager reads colors four channels at a time. */
 function colorTable(
   entryValues: Float32Array,
   frame: FrameColoring,
@@ -125,10 +104,10 @@ function colorTable(
   }
 
   const bytes = recolor(values, coloring);
-  const table = new Float32Array(values.length * 3);
+  const table = new Float32Array(values.length * 4);
   for (let entry = 0; entry < values.length; entry++) {
     for (let channel = 0; channel < 3; channel++) {
-      table[entry * 3 + channel] = TO_LINEAR[bytes[entry * 4 + channel]];
+      table[entry * 4 + channel] = TO_LINEAR[bytes[entry * 4 + channel]];
     }
   }
   return table;
@@ -137,10 +116,9 @@ function colorTable(
 /** Which samples each output pixel averages along one axis: every sample the
  * pixel overlaps, weighted by how much. */
 type AxisFilter = {
-  starts: Int32Array;
-  // `taps` weights per pixel, padded with zeros.
+  starts: Uint32Array;
+  // The same number of weights for every pixel, padded with zeros.
   weights: Float32Array;
-  taps: number;
 };
 
 function axisFilter(
@@ -152,7 +130,7 @@ function axisFilter(
   sampleCount: number,
 ): AxisFilter {
   const taps = Math.ceil(samplesPerPixel) + 1;
-  const starts = new Int32Array(pixelCount);
+  const starts = new Uint32Array(pixelCount);
   const weights = new Float32Array(pixelCount * taps);
   for (let i = 0; i < pixelCount; i++) {
     const from = (firstPixel + i - size / 2) * samplesPerPixel - firstSample;
@@ -166,7 +144,7 @@ function axisFilter(
       weights[i * taps + tap] = Math.max(0, overlap) / samplesPerPixel;
     }
   }
-  return { starts, weights, taps };
+  return { starts, weights };
 }
 
 /** Averages the samples under one piece, writing RGB bytes to `output`. The
@@ -175,7 +153,7 @@ function axisFilter(
 function averagePiece(
   piece: FramePiece,
   tile: KeyframeTile,
-  indices: Uint16Array,
+  samples: IndexedSamples,
   table: Float32Array,
   frameWidth: number,
   frameHeight: number,
@@ -200,68 +178,54 @@ function averagePiece(
     tile.rows,
   );
 
-  // Each sample row is averaged across once, then shared by the (at most two)
-  // output rows it overlaps.
-  const rowSums = Array.from(
-    { length: down.taps },
-    () => new Float32Array(width * 3),
+  const linear = samples.average(
+    table,
+    across.starts,
+    across.weights,
+    down.starts,
+    down.weights,
   );
-  const rowInSlot = new Int32Array(down.taps).fill(-1);
-  const averageRow = (row: number): Float32Array => {
-    const slot = row % down.taps;
-    const sums = rowSums[slot];
-    if (rowInSlot[slot] === row) {
-      return sums;
-    }
-    rowInSlot[slot] = row;
-    const rowStart = row * tile.columns;
-    const { starts, weights, taps } = across;
-    for (let i = 0; i < width; i++) {
-      const start = rowStart + starts[i];
-      let red = 0;
-      let green = 0;
-      let blue = 0;
-      for (let tap = 0; tap < taps; tap++) {
-        const weight = weights[i * taps + tap];
-        const entry = indices[start + tap] * 3;
-        red += weight * table[entry];
-        green += weight * table[entry + 1];
-        blue += weight * table[entry + 2];
-      }
-      sums[i * 3] = red;
-      sums[i * 3 + 1] = green;
-      sums[i * 3 + 2] = blue;
-    }
-    return sums;
-  };
 
-  const pixels = new Float32Array(width * 3);
+  // Distances from the frame's center, where 1 is the frame's edge.
+  const distances = (start: number, count: number, size: number) =>
+    Float64Array.from(
+      { length: count },
+      (_, i) => (2 * Math.abs(start + i + 0.5 - size / 2)) / size,
+    );
+  const distancesX = distances(x, width, frameWidth);
+  const distancesY = distances(y, height, frameHeight);
+
+  // Most pieces lie clear of the cross-fade, where the weight is 1 throughout.
+  // It only rises or only falls with distance, so its extremes tell.
+  const nearest = Math.max(Math.min(...distancesX), Math.min(...distancesY));
+  const farthest = Math.max(Math.max(...distancesX), Math.max(...distancesY));
+  if (
+    keyframeWeight(role, scale, nearest) === 1 &&
+    keyframeWeight(role, scale, farthest) === 1
+  ) {
+    for (let pixel = 0; pixel < width * height; pixel++) {
+      output[pixel * 3] = BYTE_FROM_LINEAR[linearStep(linear[pixel * 4])];
+      output[pixel * 3 + 1] =
+        BYTE_FROM_LINEAR[linearStep(linear[pixel * 4 + 1])];
+      output[pixel * 3 + 2] =
+        BYTE_FROM_LINEAR[linearStep(linear[pixel * 4 + 2])];
+    }
+    return;
+  }
+
+  let pixel = 0;
   for (let j = 0; j < height; j++) {
-    pixels.fill(0);
-    for (let tap = 0; tap < down.taps; tap++) {
-      const weight = down.weights[j * down.taps + tap];
-      if (weight === 0) {
-        continue;
-      }
-      const sums = averageRow(down.starts[j] + tap);
-      for (let i = 0; i < pixels.length; i++) {
-        pixels[i] += weight * sums[i];
-      }
-    }
-
-    const distanceY = Math.abs(y + j + 0.5 - frameHeight / 2) / frameHeight;
     for (let i = 0; i < width; i++) {
-      const distanceX = Math.abs(x + i + 0.5 - frameWidth / 2) / frameWidth;
       const weight = keyframeWeight(
         role,
         scale,
-        2 * Math.max(distanceX, distanceY),
+        Math.max(distancesX[i], distancesY[j]),
       );
       for (let channel = 0; channel < 3; channel++) {
-        const linear = Math.min(1, pixels[i * 3 + channel]);
-        output[(j * width + i) * 3 + channel] =
-          weight * FROM_LINEAR[Math.round(linear * FROM_LINEAR_STEPS)];
+        output[pixel * 3 + channel] =
+          weight * FROM_LINEAR[linearStep(linear[pixel * 4 + channel])];
       }
+      pixel++;
     }
   }
 }
@@ -275,6 +239,7 @@ export function composeKeyframeTile(
   frameWidth: number,
   frameHeight: number,
   recolor: Recolor,
+  indexSamples: IndexSamples,
 ): Uint8ClampedArray[] {
   const { coloring } = colorings[0];
   const isNormalized = coloring.distanceEstimate || coloring.atomDomain;
@@ -282,31 +247,36 @@ export function composeKeyframeTile(
     MAX_TABLE_SIZE,
     TABLE_SIZE * Math.max(1, coloring.colorDensity),
   );
-  const { indices, entryValues } = indexSamples(values, isNormalized, size);
+  const samples = indexSamples(values, tile.columns, isNormalized, size);
+  try {
+    const entryValues = samples.entry_values();
+    // Frames that share a coloring share its table, unless the colors depend on
+    // the frame's scale too (see colorTable).
+    const tables = new Map<FrameColoring, Float32Array>();
+    const tableFor = (frame: FrameColoring, scale: number) => {
+      let table = tables.get(frame);
+      if (!table || coloring.distanceEstimate) {
+        table = colorTable(entryValues, frame, scale, recolor);
+        tables.set(frame, table);
+      }
+      return table;
+    };
 
-  // Frames that share a coloring share its table, unless the colors depend on
-  // the frame's scale too (see colorTable).
-  const tables = new Map<FrameColoring, Float32Array>();
-  const tableFor = (frame: FrameColoring, scale: number) => {
-    let table = tables.get(frame);
-    if (!table || coloring.distanceEstimate) {
-      table = colorTable(entryValues, frame, scale, recolor);
-      tables.set(frame, table);
-    }
-    return table;
-  };
-
-  return tile.pieces.map((piece, index) => {
-    const output = new Uint8ClampedArray(piece.width * piece.height * 3);
-    averagePiece(
-      piece,
-      tile,
-      indices,
-      tableFor(colorings[index], piece.scale),
-      frameWidth,
-      frameHeight,
-      output,
-    );
-    return output;
-  });
+    return tile.pieces.map((piece, index) => {
+      const output = new Uint8ClampedArray(piece.width * piece.height * 3);
+      averagePiece(
+        piece,
+        tile,
+        samples,
+        tableFor(colorings[index], piece.scale),
+        frameWidth,
+        frameHeight,
+        output,
+      );
+      return output;
+    });
+  } finally {
+    // Not garbage collected.
+    samples.free();
+  }
 }

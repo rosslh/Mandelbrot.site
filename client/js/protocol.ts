@@ -79,6 +79,9 @@ export type TileRenderPayload = {
   // Whether to return the per-pixel escape values used for recoloring; the
   // offscreen image-export path skips them to avoid the extra transfer.
   includeValues: boolean;
+  // False for renders that only read the escape values: skips coloring them
+  // and leaves the response's image empty. Omitted means true.
+  includeImage?: boolean;
   coloring: ColoringOptions;
   // Render pixels per displayed (CSS layout) pixel: the supersampling
   // factor, or an export's resolution relative to the on-screen view.

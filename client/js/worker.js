@@ -207,7 +207,7 @@ const supportsRelaxedSimd = WebAssembly.validate(
       // Copy the fields out and free the wasm-bindgen struct; it is not
       // garbage collected.
       const result = {
-        image: tile.image,
+        image: params.includeImage === false ? new Uint8Array() : tile.image,
         values: params.includeValues ? tile.values : null,
         minIter: tile.min_iter >= 0 ? tile.min_iter : null,
         maxIter: tile.max_iter >= 0 ? tile.max_iter : null,
@@ -256,6 +256,7 @@ const supportsRelaxedSimd = WebAssembly.validate(
         frameWidth,
         frameHeight,
         (entries, coloring) => wasm.recolor_tile(entries, coloring),
+        (...args) => new wasm.IndexedSamples(...args),
       );
     };
 

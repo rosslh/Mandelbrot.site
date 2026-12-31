@@ -738,6 +738,7 @@ mod lib_test {
             palette_end,
             None,
             0.0,
+            true,
         );
 
         assert_eq!(
@@ -2811,6 +2812,7 @@ mod lib_test {
                 1,
                 table,
                 0.0,
+                true,
             )
         };
 
@@ -2911,7 +2913,51 @@ mod lib_test {
             method,
             None,
             0.0,
+            true,
         )
+    }
+
+    #[test]
+    fn skipping_the_image_leaves_the_values_alone() {
+        // One view on the direct path and one on the perturbation path.
+        for zoom_offset in [0, 40] {
+            let render = |include_image: bool| {
+                let tile = (2.56 * f64::powi(2.0, 8)).floor();
+                super::render_tile_precise(
+                    "0",
+                    "1",
+                    tile,
+                    tile + 1.0,
+                    tile,
+                    tile + 1.0,
+                    10,
+                    zoom_offset,
+                    500,
+                    2,
+                    32,
+                    32,
+                    "greys",
+                    false,
+                    0.0,
+                    0.0,
+                    0.0,
+                    crate::ValidColorSpace::Hsl,
+                    true,
+                    0,
+                    500,
+                    1,
+                    super::ColoringMethod::EscapeTime,
+                    None,
+                    0.0,
+                    include_image,
+                )
+            };
+            let (with, without) = (render(true), render(false));
+            assert_eq!(with.image.len(), 32 * 32 * 4);
+            assert!(without.image.is_empty());
+            assert_eq!(with.values, without.values);
+            assert_eq!(with.stats.range, without.stats.range);
+        }
     }
 
     #[test]

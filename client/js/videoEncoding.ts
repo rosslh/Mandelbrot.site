@@ -13,7 +13,10 @@ export type EncodedVideo = { blob: Blob; extension: "mp4" | "webm" };
 
 type EncodeOptions = {
   spec: AnimationSpec;
-  frames: ImageBitmap[];
+  /** Resolves to a frame once it is rendered. Called once for each, in order;
+   * the encoder closes the bitmap when it is done with it. */
+  takeFrame: (index: number) => Promise<ImageBitmap>;
+  frameCount: number;
   /** Called with the number of frames encoded so far. */
   onFrame: (encoded: number) => void;
   /** Throws once the run is cancelled; called between frames. */
@@ -68,10 +71,10 @@ export async function pickVideoEncoding(
         encodeFrames(options, codec as (typeof CODEC_CANDIDATES)[number]);
 }
 
-/** Encodes the frames at exactly `1 / fps` apart, as fast as the encoder
- * takes them. */
+/** Encodes the frames at exactly `1 / fps` apart, each as soon as it is
+ * rendered and the encoder has room for it. */
 async function encodeFrames(
-  { spec, frames, onFrame, throwIfCancelled }: EncodeOptions,
+  { spec, takeFrame, frameCount, onFrame, throwIfCancelled }: EncodeOptions,
   codec: (typeof CODEC_CANDIDATES)[number],
 ): Promise<EncodedVideo> {
   const {
@@ -100,17 +103,22 @@ async function encodeFrames(
 
   try {
     await output.start();
-    for (let index = 0; index < frames.length; index++) {
-      throwIfCancelled();
-      const sample = new VideoSample(frames[index], {
-        timestamp: index / spec.fps,
-        duration: 1 / spec.fps,
-      });
+    for (let index = 0; index < frameCount; index++) {
+      const frame = await takeFrame(index);
       try {
-        // Resolves once the encoder has room for another frame.
-        await source.add(sample);
+        throwIfCancelled();
+        const sample = new VideoSample(frame, {
+          timestamp: index / spec.fps,
+          duration: 1 / spec.fps,
+        });
+        try {
+          // Resolves once the encoder has room for another frame.
+          await source.add(sample);
+        } finally {
+          sample.close();
+        }
       } finally {
-        sample.close();
+        frame.close();
       }
       onFrame(index + 1);
     }
@@ -149,7 +157,8 @@ function pickRecorderMime(): string | null {
 }
 
 /** Blits the frames onto a canvas that a `MediaRecorder` is capturing, at the
- * requested rate. Preferred mode is a manual capture stream
+ * requested rate. Recording is in real time, so it starts only once every
+ * frame is rendered. Preferred mode is a manual capture stream
  * (`captureStream(0)`): each frame is captured by an explicit `requestFrame`,
  * so none are dropped or duplicated. Where the manual API lives varies by
  * engine — Chromium puts `requestFrame` on the video track, Firefox on the
@@ -159,8 +168,28 @@ function pickRecorderMime(): string | null {
  * in manual mode, so a missed detection here shows up as a frozen
  * single-frame video — which is why the fallback chain is explicit rather
  * than optional-chained. */
-function recordFrames(
-  { spec, frames, onFrame, throwIfCancelled }: EncodeOptions,
+async function recordFrames(
+  { spec, takeFrame, frameCount, onFrame, throwIfCancelled }: EncodeOptions,
+  mime: string,
+): Promise<EncodedVideo> {
+  const frames: ImageBitmap[] = [];
+  try {
+    for (let index = 0; index < frameCount; index++) {
+      frames.push(await takeFrame(index));
+    }
+    return await recordCanvas(spec, frames, onFrame, throwIfCancelled, mime);
+  } finally {
+    for (const frame of frames) {
+      frame.close();
+    }
+  }
+}
+
+function recordCanvas(
+  spec: AnimationSpec,
+  frames: ImageBitmap[],
+  onFrame: EncodeOptions["onFrame"],
+  throwIfCancelled: EncodeOptions["throwIfCancelled"],
   mime: string,
 ): Promise<EncodedVideo> {
   const canvas = document.createElement("canvas");

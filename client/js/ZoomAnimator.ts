@@ -17,7 +17,7 @@ import {
   type Keyframe,
   type KeyframeTile,
 } from "./keyframes";
-import type { FrameColoring, TileRect } from "./protocol";
+import type { FrameColoring, MandelbrotResponse, TileRect } from "./protocol";
 import { buildSteadyMapping, SteadyMapping } from "./steadyColors";
 import { pickVideoEncoding } from "./videoEncoding";
 
@@ -39,14 +39,21 @@ const STEADY_SAMPLE_LONG_SIDE = 256;
 // differences between consecutive frames stay below one color step.
 const ADAPTIVE_SAMPLE_LONG_SIDE = 640;
 
+// The palette fit is measured on renders of at most this size, so that a large
+// video does not wait on full-size ones. Much smaller would be noisy: where
+// few pixels reach the high counts, the top of the range at 640 is up to 13%
+// off a 1920 render's, against 2% at this size.
+const RANGE_SAMPLE_LONG_SIDE = 1280;
+
 /** A palette's escaped-iteration window; structurally the same as TileCache's
  * internal detected range. */
 type PaletteRange = { min: number; max: number };
 
 export type AnimationProgress = {
   // Which phase the run is in, for the modal's status label.
-  phase: "rendering" | "encoding";
-  // 0..1 completion within the whole run (rendering then encoding).
+  phase: "preparing" | "rendering" | "encoding";
+  // 0..1 completion: of the measurements while preparing, and of everything
+  // after them (rendering and encoding, which overlap) from then on.
   fraction: number;
   frame: number;
   totalFrames: number;
@@ -61,24 +68,85 @@ export class AnimationCancelledError extends Error {
   }
 }
 
+/** Renders a view, scaled to fit `longSide`, for its escape values. */
+type MeasureView = (
+  view: TileRect,
+  longSide: number,
+) => Promise<{ response: MandelbrotResponse; width: number; height: number }>;
+
 /** A frame being assembled from the pieces its keyframe tiles return. */
 type PartialFrame = {
   pixels: Uint8ClampedArray<ArrayBuffer>;
   piecesLeft: number;
 };
 
+/** Hands finished frames from the renderer, which completes them out of order,
+ * to the encoder, which takes them in sequence. */
+class FrameHandoff {
+  private frames = new Map<number, ImageBitmap>();
+  private waiting = new Map<
+    number,
+    { resolve: (frame: ImageBitmap) => void; reject: (error: unknown) => void }
+  >();
+  private failure: { error: unknown } | null = null;
+
+  put(index: number, frame: ImageBitmap) {
+    const waiting = this.waiting.get(index);
+    if (waiting) {
+      this.waiting.delete(index);
+      waiting.resolve(frame);
+    } else {
+      this.frames.set(index, frame);
+    }
+  }
+
+  /** Resolves to the frame once it is there; the caller then owns it. */
+  take(index: number): Promise<ImageBitmap> {
+    const frame = this.frames.get(index);
+    if (frame) {
+      this.frames.delete(index);
+      return Promise.resolve(frame);
+    }
+    if (this.failure) {
+      return Promise.reject(this.failure.error);
+    }
+    return new Promise((resolve, reject) => {
+      this.waiting.set(index, { resolve, reject });
+    });
+  }
+
+  /** Rendering failed, so the missing frames will never arrive. */
+  fail(error: unknown) {
+    this.failure = { error };
+    for (const { reject } of this.waiting.values()) {
+      reject(error);
+    }
+    this.waiting.clear();
+  }
+
+  /** Frees the frames nobody took. */
+  close() {
+    for (const frame of this.frames.values()) {
+      frame.close();
+    }
+    this.frames.clear();
+  }
+}
+
 /** Generates a zoom animation (issue #13) as a downloadable video. Renders
  * oversampled keyframes in tiles on the shared worker pool — reusing the
  * exact tile pipeline (and thus its perturbation/precision handling at deep
  * zoom) via `RegionRenderer` — and has the workers average them down into the
- * video's frames (see keyframes.ts). The sequence is then encoded by the
- * browser (see videoEncoding.ts). Tiles render concurrently, enough in flight
+ * video's frames (see keyframes.ts). The browser encodes the frames as they
+ * are finished (see videoEncoding.ts). Tiles render concurrently, enough in flight
  * to keep every pool worker busy; the expensive per-pixel work happens on the
  * worker pool, off the main thread. Progress is reported per tile and the run
  * can be cancelled between tiles. */
 class ZoomAnimator {
   private map: MandelbrotMap;
   private cancelled = false;
+  // Set when the encoder fails, which makes further rendering pointless.
+  private encodingFailed = false;
 
   constructor(map: MandelbrotMap) {
     this.map = map;
@@ -105,6 +173,7 @@ class ZoomAnimator {
     onProgress: (progress: AnimationProgress) => void,
   ): Promise<void> {
     this.cancelled = false;
+    this.encodingFailed = false;
     // Every frame is colored and labeled from this point-in-time copy: the
     // run keeps renders in flight for its whole duration while the live
     // config is rewritten under it (the auto palette fit as visible tiles
@@ -179,16 +248,46 @@ class ZoomAnimator {
       standardPalette &&
       (config.paletteAutoFit || total > 1) &&
       !(steady && equalizeStrength >= 1);
+
+    const rangeFrames = measureRanges ? rangeAnchorFrames(total) : [];
+    const steadyFrames = steady ? steadySampleFrames(total, targetZoom) : [];
+    const adaptiveFrames = !steady && equalizeStrength > 0 ? total : 0;
+    const samplesIn = (longSide: number) => {
+      const { width, height } = sampleSize(spec, longSide);
+      return width * height;
+    };
+    const samplesToMeasure =
+      rangeFrames.length * samplesIn(RANGE_SAMPLE_LONG_SIDE) +
+      steadyFrames.length * samplesIn(STEADY_SAMPLE_LONG_SIDE) +
+      adaptiveFrames * samplesIn(ADAPTIVE_SAMPLE_LONG_SIDE);
+    let measuredSamples = 0;
+    const measure = async (rect: TileRect, longSide: number) => {
+      const { width, height } = sampleSize(spec, longSide);
+      const response = await this.map.regionRenderer.measureRegion(
+        rect,
+        width,
+        height,
+      );
+      measuredSamples += width * height;
+      onProgress({
+        phase: "preparing",
+        fraction: measuredSamples / samplesToMeasure,
+        frame: 0,
+        totalFrames: total,
+      });
+      return { response, width, height };
+    };
+
     const [fittedRanges, steadyMapping] = await Promise.all([
-      measureRanges ? this.buildFrameRanges(rects, spec, total) : null,
+      measureRanges ? this.buildFrameRanges(rects, rangeFrames, measure) : null,
       steady
         ? this.measureSteadyMapping(
             rects,
-            spec,
-            targetZoom,
+            steadyFrames,
             config,
             screenCdf,
             equalizeStrength,
+            measure,
           )
         : null,
     ]);
@@ -206,54 +305,67 @@ class ZoomAnimator {
 
     const colorings = await this.frameColorings(
       rects,
-      spec,
       frameRanges,
       equalizeStrength,
       config,
       steadyMapping,
+      measure,
     );
     this.throwIfCancelled();
 
-    // Phase 1: render the keyframes and assemble every frame from them. Kept
-    // as ImageBitmaps because they finish out of order, while encoding takes
-    // them in sequence.
-    const frames: (ImageBitmap | null)[] = new Array(total).fill(null);
+    // Render the keyframes and assemble every frame from them, encoding the
+    // frames as they are finished. Besides saving the time encoding would take
+    // at the end, this keeps only a few frames in memory.
+    const frames = new FrameHandoff();
+    let rendered = { fraction: 0, frames: 0 };
+    let encodedFrames = 0;
+    const reportProgress = () => {
+      const isRendering = rendered.fraction < 1;
+      onProgress({
+        phase: isRendering ? "rendering" : "encoding",
+        // Rendering is the bulk of the work; give it 90% of the bar.
+        fraction: rendered.fraction * 0.9 + (encodedFrames / total) * 0.1,
+        frame: isRendering ? rendered.frames : encodedFrames,
+        totalFrames: total,
+      });
+    };
     try {
       const keyframes = planKeyframes(frameZooms, spec.quality);
-      await this.renderFrames(
+      const rendering = this.renderFrames(
         spec,
         keyframes,
         viewsAt(keyframes.map(({ zoom }) => zoom)),
         colorings,
         frames,
-        (fraction, frame) =>
-          onProgress({
-            phase: "rendering",
-            // Rendering is the bulk of the work; give it 90% of the bar.
-            fraction: fraction * 0.9,
-            frame,
-            totalFrames: total,
-          }),
-      );
-
-      // Phase 2: encode the rendered frames in order.
-      const { blob, extension } = await encodeVideo({
-        spec,
-        frames: frames as ImageBitmap[],
-        onFrame: (frame) =>
-          onProgress({
-            phase: "encoding",
-            fraction: 0.9 + (frame / total) * 0.1,
-            frame,
-            totalFrames: total,
-          }),
-        throwIfCancelled: () => this.throwIfCancelled(),
+        (fraction, finishedFrames) => {
+          rendered = { fraction, frames: finishedFrames };
+          reportProgress();
+        },
+      ).catch((error: unknown) => {
+        frames.fail(error);
+        throw error;
       });
+      const encoding = encodeVideo({
+        spec,
+        takeFrame: (index) => frames.take(index),
+        frameCount: total,
+        onFrame: (encoded) => {
+          encodedFrames = encoded;
+          reportProgress();
+        },
+        throwIfCancelled: () => this.throwIfCancelled(),
+      }).catch((error: unknown) => {
+        this.encodingFailed = true;
+        throw error;
+      });
+      // Whichever fails stops the other one; wait for both, so nothing is
+      // left running when this returns.
+      await Promise.allSettled([rendering, encoding]);
+      await rendering;
+      const { blob, extension } = await encoding;
       deliverFile(blob, this.buildFilename(extension, config));
     } finally {
-      for (const frame of frames) {
-        frame?.close();
-      }
+      frames.close();
     }
   }
 
@@ -277,11 +389,11 @@ class ZoomAnimator {
    * frame. */
   private async frameColorings(
     rects: TileRect[],
-    spec: AnimationSpec,
     frameRanges: (PaletteRange | null)[] | null,
     strength: number,
     config: MandelbrotConfig,
     steadyMapping: SteadyMapping | null,
+    measure: MeasureView,
   ): Promise<FrameColoring[]> {
     const coloring = coloringOptions(config);
     const steady = steadyMapping ? { mapping: steadyMapping, strength } : null;
@@ -305,16 +417,11 @@ class ZoomAnimator {
       return rects.map((_, index) => overRange(rangeOf(index)));
     }
 
-    const { width, height } = sampleSize(spec, ADAPTIVE_SAMPLE_LONG_SIDE);
     const colorings: FrameColoring[] = new Array(rects.length);
     await this.runConcurrently(rects.length, async (index) => {
-      const response = await this.map.regionRenderer.renderRegion(
+      const { response, width, height } = await measure(
         rects[index],
-        width,
-        height,
-        true,
-        undefined,
-        coloring,
+        ADAPTIVE_SAMPLE_LONG_SIDE,
       );
       const frame = overRange(rangeOf(index));
       const window = {
@@ -337,7 +444,7 @@ class ZoomAnimator {
   /** Runs `task` for every index below `count`, in order, with enough in
    * flight to keep the pool busy: one per pool worker plus a spare, which
    * covers the main-thread gaps between tasks. Stops early when cancelled or
-   * when a task fails, and settles only once nothing is in flight. */
+   * when a task or the encoder fails, and settles only once nothing is in flight. */
   private async runConcurrently(
     count: number,
     task: (index: number) => Promise<void>,
@@ -346,7 +453,12 @@ class ZoomAnimator {
     let failed = false;
     let failure: unknown;
     const runner = async () => {
-      while (!failed && !this.cancelled && nextIndex < count) {
+      while (
+        !failed &&
+        !this.cancelled &&
+        !this.encodingFailed &&
+        nextIndex < count
+      ) {
         const index = nextIndex;
         nextIndex += 1;
         try {
@@ -367,15 +479,16 @@ class ZoomAnimator {
   }
 
   /** Renders the keyframes tile by tile and assembles the frames from the
-   * pieces that come back, filling `frames`. Tiles run from the shallowest
-   * keyframe to the deepest, so only frames around the current depth are
-   * partly assembled at any time. */
+   * pieces that come back, handing them over as they are finished. Tiles run
+   * in the order the video passes their depth, so only frames around the
+   * current depth are partly assembled at any time, and the encoder can keep
+   * up with the renderer. */
   private async renderFrames(
     spec: AnimationSpec,
     keyframes: Keyframe[],
     views: TileRect[],
     colorings: FrameColoring[],
-    frames: (ImageBitmap | null)[],
+    frames: FrameHandoff,
     onProgress: (fraction: number, finishedFrames: number) => void,
   ): Promise<void> {
     const { width, height } = spec;
@@ -389,7 +502,10 @@ class ZoomAnimator {
           view: views[index],
         })),
     );
-    const pieceCounts: number[] = new Array(frames.length).fill(0);
+    if (spec.kind === "out") {
+      tiles.reverse();
+    }
+    const pieceCounts: number[] = new Array(colorings.length).fill(0);
     let totalSamples = 0;
     for (const { tile } of tiles) {
       totalSamples += tile.columns * tile.rows;
@@ -426,8 +542,11 @@ class ZoomAnimator {
         target.piecesLeft -= 1;
         if (target.piecesLeft === 0) {
           partial.delete(piece.frame);
-          frames[piece.frame] = await createImageBitmap(
-            new ImageData(target.pixels, width, height),
+          frames.put(
+            piece.frame,
+            await createImageBitmap(
+              new ImageData(target.pixels, width, height),
+            ),
           );
           finishedFrames += 1;
         }
@@ -438,39 +557,31 @@ class ZoomAnimator {
   }
 
   /** Builds the run's shared color mapping (see steadyColors.ts) from the
-   * on-screen mapping and small renders sampled across the zoom. Sampling
-   * follows depth rather than frame count: a longer video covers the same
-   * iteration counts, just more slowly. */
+   * on-screen mapping and small renders of `sampledFrames`. */
   private async measureSteadyMapping(
     rects: TileRect[],
-    spec: AnimationSpec,
-    targetZoom: number,
+    sampledFrames: number[],
     config: MandelbrotConfig,
     screenCdf: Float32Array | null,
     strength: number,
+    measure: MeasureView,
   ): Promise<SteadyMapping> {
-    const { width, height } = sampleSize(spec, STEADY_SAMPLE_LONG_SIDE);
-    const levels = Math.abs(targetZoom - FULL_SET_EFFECTIVE_ZOOM);
-    const sampleCount = Math.ceil(levels * STEADY_SAMPLES_PER_ZOOM_LEVEL) + 1;
-
-    const samples = await Promise.all(
-      evenlySpacedIndices(rects.length, sampleCount).map((index) =>
-        this.map.regionRenderer.renderRegion(
-          rects[index],
-          width,
-          height,
-          true,
-          undefined,
-          coloringOptions(config),
-        ),
-      ),
-    );
+    const samples: (Float32Array | null)[] = new Array(
+      sampledFrames.length,
+    ).fill(null);
+    await this.runConcurrently(sampledFrames.length, async (sample) => {
+      const { response } = await measure(
+        rects[sampledFrames[sample]],
+        STEADY_SAMPLE_LONG_SIDE,
+      );
+      samples[sample] = response.values;
+    });
 
     return buildSteadyMapping(
       { min: config.paletteMinIter, max: config.paletteMaxIter },
       screenCdf,
       strength,
-      samples.flatMap(({ values }) => (values ? [values] : [])),
+      samples.flatMap((values) => (values ? [values] : [])),
     );
   }
 
@@ -486,19 +597,22 @@ class ZoomAnimator {
    * falls back to the config palette, which is moot for a solid interior. */
   private async buildFrameRanges(
     rects: TileRect[],
-    spec: AnimationSpec,
-    total: number,
+    anchorFrames: number[],
+    measure: MeasureView,
   ): Promise<(PaletteRange | null)[]> {
-    const anchorIndices = evenlySpacedIndices(
-      total,
-      Math.round(total / FRAMES_PER_PALETTE_ANCHOR) + 1,
-    );
-    const anchors = await Promise.all(
-      anchorIndices.map(async (index) => ({
-        index,
-        range: await this.detectFrameRange(rects[index], spec),
-      })),
-    );
+    const total = rects.length;
+    const anchors = anchorFrames.map((index) => ({
+      index,
+      range: null as PaletteRange | null,
+    }));
+    await this.runConcurrently(anchors.length, async (anchor) => {
+      const { response, width, height } = await measure(
+        rects[anchors[anchor].index],
+        RANGE_SAMPLE_LONG_SIDE,
+      );
+      // Null when the frame has no escaped pixels.
+      anchors[anchor].range = fittedRangeForRender(response, width, height);
+    });
 
     // Drop anchors with no escaped pixels; interpolate across what remains.
     const fitted = anchors.filter(
@@ -554,22 +668,6 @@ class ZoomAnimator {
     });
   }
 
-  /** Renders `rect` for its escape values and returns the auto-palette range
-   * fit to them (see fittedRangeForRender), or null when the frame has no
-   * escaped pixels. */
-  private async detectFrameRange(
-    rect: TileRect,
-    spec: AnimationSpec,
-  ): Promise<PaletteRange | null> {
-    const response = await this.map.regionRenderer.renderRegion(
-      rect,
-      spec.width,
-      spec.height,
-      true,
-    );
-    return fittedRangeForRender(response, spec.width, spec.height);
-  }
-
   private buildFilename(extension: string, config: MandelbrotConfig): string {
     // Deep-zoom coordinates can be hundreds of digits; keep filenames sane,
     // matching the image export's truncation.
@@ -580,6 +678,25 @@ class ZoomAnimator {
       im,
     )}_z${zoom}_zoom.${extension}`;
   }
+}
+
+/** The frames whose palette range is measured (see buildFrameRanges). */
+function rangeAnchorFrames(total: number): number[] {
+  return evenlySpacedIndices(
+    total,
+    Math.round(total / FRAMES_PER_PALETTE_ANCHOR) + 1,
+  );
+}
+
+/** The frames the steady mapping is measured on. Their number follows depth
+ * rather than frame count: a longer video covers the same iteration counts,
+ * just more slowly. */
+function steadySampleFrames(total: number, targetZoom: number): number[] {
+  const levels = Math.abs(targetZoom - FULL_SET_EFFECTIVE_ZOOM);
+  return evenlySpacedIndices(
+    total,
+    Math.ceil(levels * STEADY_SAMPLES_PER_ZOOM_LEVEL) + 1,
+  );
 }
 
 /** The video's size, scaled down to at most `longSide`, for renders that only

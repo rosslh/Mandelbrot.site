@@ -408,6 +408,9 @@ function readAnimationSpec(fields: {
 
 function animationProgressLabel(progress: AnimationProgress): string {
   const percent = Math.round(progress.fraction * 100);
+  if (progress.phase === "preparing") {
+    return `Preparing (${percent}%)`;
+  }
   if (progress.phase === "rendering") {
     return `Rendering ${progress.frame}/${progress.totalFrames} (${percent}%)`;
   }
