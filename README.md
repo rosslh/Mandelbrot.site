@@ -25,6 +25,12 @@
   <a href="https://www.sciencenews.org/article/fractals-math-science-society-50-years">Science News</a>
 </p>
 
+https://github.com/user-attachments/assets/db3504d2-fd4a-4cfc-99f5-93ec1678734b
+
+<p align="center">
+  <em>Zooming into Seahorse Valley at 3×10<sup>23</sup> magnification (warning: flashing colors)</em>
+</p>
+
 ## Features
 
 - Explore the Mandelbrot set with scroll zooming, region selection, live coordinates, and a caption that compares your view's scale to real-world objects.
