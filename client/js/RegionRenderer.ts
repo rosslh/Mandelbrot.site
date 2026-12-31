@@ -59,7 +59,9 @@ class RegionRenderer {
    * mapping resolved when it started) pass one so the render does not inherit
    * the map's live viewport-global table. The optional `pixelRatio` is
    * how many render pixels span one displayed pixel (see
-   * TileRenderPayload.pixelRatio); omitted means 1. */
+   * TileRenderPayload.pixelRatio); omitted means 1. The optional
+   * `maxIterations` replaces the map's iteration cap, for renders whose view
+   * does not need the on-screen one's (the minimap). */
   buildPayload(
     bounds: TileRect,
     imageWidth: number,
@@ -68,6 +70,7 @@ class RegionRenderer {
     frame?: RenderFrame,
     coloring?: ColoringOptions,
     pixelRatio?: number,
+    maxIterations: number = this.map.config.maxIterations,
   ): TileRenderPayload {
     return {
       // Only set when given: the wasm deserializer defaults a missing field
@@ -78,7 +81,7 @@ class RegionRenderer {
       originIm: frame ? frame.originIm : this.map.origin.im,
       bounds,
       zoomOffset: frame ? frame.zoomOffset : this.map.zoomOffset,
-      maxIterations: this.map.config.maxIterations,
+      maxIterations,
       power: this.map.config.power,
       imageWidth,
       imageHeight,
@@ -274,8 +277,9 @@ class RegionRenderer {
    * recoloring consumes. The optional `frame` pins the bounds to an explicit
    * origin and zoom offset instead of the map's current ones; the optional
    * `coloring` overrides the palette mapping instead of inheriting the map's
-   * viewport-global one (see buildPayload), and the optional `pixelRatio`
-   * sets the displayed-pixel scale (see buildPayload). */
+   * viewport-global one, the optional `pixelRatio` sets the displayed-pixel
+   * scale, and the optional `maxIterations` replaces the map's iteration cap
+   * (see buildPayload). */
   async renderRegion(
     bounds: TileRect,
     imageWidth: number,
@@ -284,6 +288,7 @@ class RegionRenderer {
     frame?: RenderFrame,
     coloring?: ColoringOptions,
     pixelRatio?: number,
+    maxIterations?: number,
   ): Promise<MandelbrotResponse> {
     const request: CalculateRequest = {
       type: "calculate",
@@ -295,6 +300,7 @@ class RegionRenderer {
         frame,
         coloring,
         pixelRatio,
+        maxIterations,
       ),
     };
 

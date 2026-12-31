@@ -39,6 +39,14 @@ const MINIMAP_CENTER_RE = -0.75;
 const MINIMAP_CENTER_IM = 0;
 const MINIMAP_HALF_EXTENT = 1.5;
 
+// The most iterations the minimap renders with, however high the map's own
+// cap is. The full-set view always has boundary pixels that escape just under
+// the cap, so its palette fit stretches with the cap: at the thousands of
+// iterations a deep view needs, everything but a hairline at the boundary
+// lands in the bottom of the gradient and the set's surroundings turn flat.
+// At the minimap's scale the extra iterations add no visible detail.
+const MINIMAP_MAX_ITERATIONS = 200;
+
 // The frame the minimap renders in: the absolute complex plane. Rendering
 // relative to the map's wandering origin would scale the fixed window by the
 // view's 2^-zoomOffset deep-zoom factor, overflowing f64 at depth; pinning
@@ -151,10 +159,21 @@ class MinimapView {
     });
   }
 
+  /** The iteration cap the minimap renders with: the map's, up to
+   * MINIMAP_MAX_ITERATIONS. */
+  private maxIterations(): number {
+    return Math.min(this.map.config.maxIterations, MINIMAP_MAX_ITERATIONS);
+  }
+
   /** Fingerprint of every setting that affects the minimap's pixels, so a
-   * refresh can tell a real settings change from a palette-window refit. */
+   * refresh can tell a real settings change from a palette-window refit. It
+   * carries the minimap's own iteration cap, so changing the map's above
+   * MINIMAP_MAX_ITERATIONS costs no render. */
   private settingsKey(): string {
-    return renderSettingsFingerprint(this.map.config, this.minimapColoring());
+    return renderSettingsFingerprint(
+      { ...this.map.config, maxIterations: this.maxIterations() },
+      this.minimapColoring(),
+    );
   }
 
   private async ensureImageAndDraw() {
@@ -187,6 +206,7 @@ class MinimapView {
         // Render pixels per laid-out CSS pixel, so a high-DPI panel draws
         // the distance-estimate boundary at the same weight as a 1x one.
         size / (this.canvas.clientWidth || THUMBNAIL_FALLBACK_CSS_PX),
+        this.maxIterations(),
       );
 
       // The minimap's own palette fit: the same center-weighted percentile
