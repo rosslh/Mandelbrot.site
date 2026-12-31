@@ -25,7 +25,7 @@
   <a href="https://www.sciencenews.org/article/fractals-math-science-society-50-years">Science News</a>
 </p>
 
-https://github.com/user-attachments/assets/db3504d2-fd4a-4cfc-99f5-93ec1678734b
+https://github.com/user-attachments/assets/9d825ade-b058-48c2-b6b8-523e63046b01
 
 <p align="center">
   <em>Zooming into Seahorse Valley at 3×10<sup>23</sup> magnification (warning: flashing colors)</em>
