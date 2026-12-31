@@ -33,7 +33,8 @@ export type MandelbrotConfig = {
   colorSpace: number;
   reverseColors: boolean;
   // Tile render resolution: "layout" (the tile's CSS layout size, upscaled
-  // on high-density displays), "native" (the display's devicePixelRatio,
+  // on high-density displays), "layout-half"/"layout-quarter" (fractions of
+  // that, for speed), "native" (the display's devicePixelRatio,
   // pixel-for-pixel), or "2"/"4" (multiples of native, downscaled by the
   // browser for anti-aliasing). See supersamplingFactor for how the values
   // resolve.
@@ -158,17 +159,27 @@ export function isFixedPaletteMethod(config: MandelbrotConfig): boolean {
 // size caps the worst case at 1600px tiles.
 const MAX_SUPERSAMPLING_FACTOR = 8;
 
+// The settings that are fixed multiples of the tile's layout size, whatever
+// the display's density.
+const LAYOUT_FACTORS: ReadonlyMap<string, number> = new Map([
+  ["layout-quarter", 0.25],
+  ["layout-half", 0.5],
+  ["layout", 1],
+]);
+
 /** The tile-resolution multiplier for a supersampling setting value.
  * "layout" is 1 (the CSS layout size — the browser upscales it on
- * high-density displays); "native" is the devicePixelRatio, matching the
- * screen pixel-for-pixel; the numeric values are multiples of native, so
- * the browser's downscale back to the screen is always a whole number of
- * samples per device pixel — true anti-aliasing with no interpolation
- * artifacts, on fractional ratios too. Anything malformed falls back to
- * "layout". */
+ * high-density displays), and "layout-half" and "layout-quarter" are
+ * fractions of it, trading sharpness for speed; "native" is the
+ * devicePixelRatio, matching the screen pixel-for-pixel; the numeric values
+ * are multiples of native, so the browser's downscale back to the screen is
+ * always a whole number of samples per device pixel — true anti-aliasing
+ * with no interpolation artifacts, on fractional ratios too. Anything
+ * malformed falls back to "layout". */
 export function supersamplingFactorForSetting(setting: string): number {
-  if (setting === "layout") {
-    return 1;
+  const layoutFactor = LAYOUT_FACTORS.get(setting);
+  if (layoutFactor !== undefined) {
+    return layoutFactor;
   }
   const dpr = window.devicePixelRatio || 1;
   if (setting === "native") {

@@ -23,23 +23,32 @@ import { HelpLabel, Panel, ResetButton } from "./Panel";
 // choice, keeping the deepest offered rung at 800px tiles).
 const MAX_SUPERSAMPLING_OPTION_FACTOR = 4;
 
-// The full set of supersampling rungs, in the order the HTML always listed
-// them; visibility and labels are derived per devicePixelRatio below.
-const SUPERSAMPLING_VALUES = ["layout", "native", "2", "4"];
+// The full set of supersampling rungs; visibility, order and labels are
+// derived per devicePixelRatio below.
+const SUPERSAMPLING_VALUES = [
+  "layout-quarter",
+  "layout-half",
+  "layout",
+  "native",
+  "2",
+  "4",
+];
 
 /** Presents the supersampling options as resolved multiples of the tile's
  * layout size, tagging the one that matches the display pixel-for-pixel as
- * native. The option values keep their native-multiple semantics (so
- * downscales stay a whole number of samples per device pixel); only the
- * labels and visibility are derived here: rungs costlier than
- * MAX_SUPERSAMPLING_OPTION_FACTOR or duplicating a cheaper rung are withheld
- * (except native, and whichever rung is selected). */
+ * native. Rungs above native are multiples of it (so downscales stay a whole
+ * number of samples per device pixel); those up to 1× are fixed. Only the
+ * labels, order and visibility are derived here: rungs costlier than
+ * MAX_SUPERSAMPLING_OPTION_FACTOR are withheld (except native and the
+ * selected rung), as are those duplicating another. */
 function supersamplingOptions(
   selected: string,
 ): { value: string; label: string }[] {
   const nativeFactor = supersamplingFactorForSetting("native");
   const shown: { value: string; factor: number }[] = [];
-  for (const value of SUPERSAMPLING_VALUES) {
+  // The selected rung goes first, so rungs that resolve to the same factor
+  // are the ones withheld.
+  for (const value of new Set([selected, ...SUPERSAMPLING_VALUES])) {
     const factor = supersamplingFactorForSetting(value);
     const isDuplicate = shown.some((entry) => entry.factor === factor);
     const withinCap =
@@ -48,11 +57,13 @@ function supersamplingOptions(
       shown.push({ value, factor });
     }
   }
+  // Where the layout size falls among the native multiples depends on the ratio.
+  shown.sort((a, b) => a.factor - b.factor);
   const hasNativeRow = shown.some((entry) => entry.value === "native");
   return shown.map(({ value, factor }) => {
     const isNative =
       value === "native" || (!hasNativeRow && factor === nativeFactor);
-    const multiplier = Math.round(factor * 10) / 10;
+    const multiplier = Math.round(factor * 100) / 100;
     return { value, label: `${multiplier}×${isNative ? " (native)" : ""}` };
   });
 }
@@ -220,7 +231,7 @@ export function RenderSettingsPanel(): JSX.Element {
       <div class="input-wrapper">
         <HelpLabel
           for="supersampling"
-          help="Tile render resolution, as a multiple of the tile's on-screen size. 1× renders at exactly that size; the option marked native matches the display pixel-for-pixel; higher options render beyond native resolution and downscale, anti-aliasing the image at a cost that grows with the square of the factor."
+          help="Tile render resolution, as a multiple of the tile's on-screen size. 1× renders at exactly that size; lower options render faster but look blurrier; the option marked native matches the display pixel-for-pixel; higher options render beyond native resolution and downscale, anti-aliasing the image at a cost that grows with the square of the factor."
         >
           Supersampling
         </HelpLabel>
