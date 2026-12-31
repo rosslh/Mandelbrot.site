@@ -1,5 +1,5 @@
 import type { JSX } from "preact";
-import { canRecordAnimation } from "../ZoomAnimator";
+import { canEncodeVideo } from "../videoEncoding";
 import { logEvent } from "../analytics";
 import { canShareLinks, copyText, openShareSheet } from "../device";
 import type { CompactPanel } from "../state/uiState";
@@ -33,7 +33,7 @@ export function ButtonBar(): JSX.Element {
   // canvas captureStream / a supported codec they can't record video. Either
   // feature's button disappears entirely on such browsers.
   const canSaveImage = typeof Blob !== "undefined";
-  const canAnimate = canRecordAnimation();
+  const canAnimate = canEncodeVideo();
   // iPhones only let videos fill the screen.
   const canFullscreen = document.fullscreenEnabled;
 

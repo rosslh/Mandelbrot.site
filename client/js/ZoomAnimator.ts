@@ -19,23 +19,7 @@ import {
 } from "./keyframes";
 import type { FrameColoring, TileRect } from "./protocol";
 import { buildSteadyMapping, SteadyMapping } from "./steadyColors";
-
-// Candidate container/codec strings in preference order. Safari records H.264
-// MP4 natively; Chrome and Firefox fall back to WebM (VP9, then VP8). The
-// issue asks for MP4, but MP4 recording is unavailable in the majority of
-// browsers, so we pick the best format each browser can actually produce
-// rather than fail — see the report notes.
-const RECORDER_MIME_CANDIDATES = [
-  "video/mp4;codecs=avc1",
-  "video/mp4",
-  "video/webm;codecs=vp9",
-  "video/webm;codecs=vp8",
-  "video/webm",
-];
-
-// Bits per second for the recorder. High enough that the fractal's fine
-// boundary detail survives compression at 1080p-ish resolutions.
-const VIDEO_BITS_PER_SECOND = 16_000_000;
+import { pickVideoEncoding } from "./videoEncoding";
 
 // Roughly how many frames each palette anchor covers when refitting the
 // auto-palette range across a zoom (see buildFrameRanges). Anchors are spaced
@@ -77,30 +61,6 @@ export class AnimationCancelledError extends Error {
   }
 }
 
-/** True when the browser can record video from a canvas at all — the animation
- * feature is hidden otherwise. */
-export function canRecordAnimation(): boolean {
-  return (
-    typeof MediaRecorder !== "undefined" &&
-    typeof HTMLCanvasElement !== "undefined" &&
-    typeof HTMLCanvasElement.prototype.captureStream === "function" &&
-    pickRecorderMime() !== null
-  );
-}
-
-/** The best supported recorder MIME string, or null when none is. */
-function pickRecorderMime(): string | null {
-  if (typeof MediaRecorder === "undefined") {
-    return null;
-  }
-  for (const mime of RECORDER_MIME_CANDIDATES) {
-    if (MediaRecorder.isTypeSupported(mime)) {
-      return mime;
-    }
-  }
-  return null;
-}
-
 /** A frame being assembled from the pieces its keyframe tiles return. */
 type PartialFrame = {
   pixels: Uint8ClampedArray<ArrayBuffer>;
@@ -111,12 +71,11 @@ type PartialFrame = {
  * oversampled keyframes in tiles on the shared worker pool — reusing the
  * exact tile pipeline (and thus its perturbation/precision handling at deep
  * zoom) via `RegionRenderer` — and has the workers average them down into the
- * video's frames (see keyframes.ts). The sequence is then encoded with the
- * browser-native `MediaRecorder` fed by a canvas `captureStream`. Tiles
- * render concurrently, enough in flight to keep every pool worker busy; the
- * expensive per-pixel work happens on the worker pool, off the main thread,
- * and the recorder encodes on its own browser thread. Progress is reported
- * per tile and the run can be cancelled between tiles. */
+ * video's frames (see keyframes.ts). The sequence is then encoded by the
+ * browser (see videoEncoding.ts). Tiles render concurrently, enough in flight
+ * to keep every pool worker busy; the expensive per-pixel work happens on the
+ * worker pool, off the main thread. Progress is reported per tile and the run
+ * can be cancelled between tiles. */
 class ZoomAnimator {
   private map: MandelbrotMap;
   private cancelled = false;
@@ -146,11 +105,6 @@ class ZoomAnimator {
     onProgress: (progress: AnimationProgress) => void,
   ): Promise<void> {
     this.cancelled = false;
-    const mime = pickRecorderMime();
-    if (!mime) {
-      throw new Error("This browser cannot record video.");
-    }
-
     // Every frame is colored and labeled from this point-in-time copy: the
     // run keeps renders in flight for its whole duration while the live
     // config is rewritten under it (the auto palette fit as visible tiles
@@ -167,6 +121,15 @@ class ZoomAnimator {
     const frameZooms = frameZoomLevels(spec, targetZoom);
     const rects = viewsAt(frameZooms);
     const total = frameCount(spec);
+
+    // Settled before rendering, which can take minutes, so an unsupported
+    // size fails right away. After the view is captured above, because this
+    // waits and the view could move meanwhile.
+    const encodeVideo = await pickVideoEncoding(spec);
+    if (!encodeVideo) {
+      throw new Error("This browser cannot make a video of this size.");
+    }
+    this.throwIfCancelled();
 
     const coloring = coloringOptions(config);
     const standardPalette = !coloring.distanceEstimate && !coloring.atomDomain;
@@ -252,8 +215,8 @@ class ZoomAnimator {
     this.throwIfCancelled();
 
     // Phase 1: render the keyframes and assemble every frame from them. Kept
-    // as ImageBitmaps so the paced playback phase can blit them into the
-    // recorder at exact timing regardless of how long each took.
+    // as ImageBitmaps because they finish out of order, while encoding takes
+    // them in sequence.
     const frames: (ImageBitmap | null)[] = new Array(total).fill(null);
     try {
       const keyframes = planKeyframes(frameZooms, spec.quality);
@@ -273,21 +236,19 @@ class ZoomAnimator {
           }),
       );
 
-      // Phase 2: play the rendered frames into the recorder at the target fps.
-      const blob = await this.encodeFrames(
+      // Phase 2: encode the rendered frames in order.
+      const { blob, extension } = await encodeVideo({
         spec,
-        mime,
-        frames as ImageBitmap[],
-        (frame) =>
+        frames: frames as ImageBitmap[],
+        onFrame: (frame) =>
           onProgress({
             phase: "encoding",
             fraction: 0.9 + (frame / total) * 0.1,
             frame,
             totalFrames: total,
           }),
-      );
-
-      const extension = mime.startsWith("video/mp4") ? "mp4" : "webm";
+        throwIfCancelled: () => this.throwIfCancelled(),
+      });
       deliverFile(blob, this.buildFilename(extension, config));
     } finally {
       for (const frame of frames) {
@@ -607,100 +568,6 @@ class ZoomAnimator {
       true,
     );
     return fittedRangeForRender(response, spec.width, spec.height);
-  }
-
-  /** Blits the pre-rendered frames onto a canvas that a `MediaRecorder` is
-   * capturing, one frame every `1000 / fps` ms so the recording plays at the
-   * requested rate. Preferred mode is a manual capture stream
-   * (`captureStream(0)`): each frame is captured by an explicit
-   * `requestFrame`, so no frames are dropped or duplicated even when the main
-   * thread is busy. Where the manual API lives varies by engine — Chromium
-   * puts `requestFrame` on the video track, Firefox on the stream — and
-   * engines with neither (older WebKit) fall back to an auto-capturing stream
-   * at the target rate, which records whenever the canvas is repainted;
-   * pacing the repaints below then still yields the right timing. Calling
-   * `requestFrame` on a static canvas is the only capture in manual mode, so
-   * a missed detection here shows up as a frozen single-frame video — which
-   * is why the fallback chain is explicit rather than optional-chained. */
-  private encodeFrames(
-    spec: AnimationSpec,
-    mime: string,
-    frames: ImageBitmap[],
-    onFrame: (frame: number) => void,
-  ): Promise<Blob> {
-    const canvas = document.createElement("canvas");
-    canvas.width = spec.width;
-    canvas.height = spec.height;
-    const context = canvas.getContext("2d");
-    if (!context) {
-      return Promise.reject(new Error("Could not get canvas context."));
-    }
-
-    let stream = canvas.captureStream(0) as MediaStream & {
-      requestFrame?: () => void;
-    };
-    let [track] = stream.getVideoTracks() as (MediaStreamTrack & {
-      requestFrame?: () => void;
-    })[];
-    let requestFrame: (() => void) | null = null;
-    if (typeof track.requestFrame === "function") {
-      requestFrame = () => track.requestFrame();
-    } else if (typeof stream.requestFrame === "function") {
-      requestFrame = () => stream.requestFrame();
-    } else {
-      // No manual capture available: replace the never-capturing manual
-      // stream with an auto-capturing one before hooking up the recorder.
-      track.stop();
-      stream = canvas.captureStream(spec.fps);
-      [track] = stream.getVideoTracks();
-    }
-
-    const recorder = new MediaRecorder(stream, {
-      mimeType: mime,
-      videoBitsPerSecond: VIDEO_BITS_PER_SECOND,
-    });
-
-    const chunks: Blob[] = [];
-    recorder.ondataavailable = (event) => {
-      if (event.data.size > 0) {
-        chunks.push(event.data);
-      }
-    };
-
-    const frameIntervalMs = 1000 / spec.fps;
-
-    return new Promise<Blob>((resolve, reject) => {
-      recorder.onstop = () => {
-        track.stop();
-        resolve(new Blob(chunks, { type: mime }));
-      };
-      recorder.onerror = () => reject(new Error("Recording failed."));
-
-      recorder.start();
-
-      let index = 0;
-      const drawNext = () => {
-        if (this.cancelled) {
-          recorder.stop();
-          reject(new AnimationCancelledError());
-          return;
-        }
-        if (index >= frames.length) {
-          // Give the last frame its full on-screen duration before stopping,
-          // otherwise the recorder can truncate it to near-zero length.
-          setTimeout(() => recorder.stop(), frameIntervalMs);
-          return;
-        }
-        context.drawImage(frames[index], 0, 0);
-        // Manual capture mode; in the auto fallback the repaint itself
-        // triggers the capture.
-        requestFrame?.();
-        index += 1;
-        onFrame(index);
-        setTimeout(drawNext, frameIntervalMs);
-      };
-      drawNext();
-    });
   }
 
   private buildFilename(extension: string, config: MandelbrotConfig): string {

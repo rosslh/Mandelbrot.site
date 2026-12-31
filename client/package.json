@@ -49,6 +49,7 @@
     "file-saver": "^2.0.5",
     "leaflet": "1.7.1",
     "lodash": "^4.17.21",
+    "mediabunny": "^1.66.8",
     "preact": "^10.29.7",
     "threads": "^1.7.0"
   }
