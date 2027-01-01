@@ -31,10 +31,6 @@ const ORBIT_DOT_RADIUS_CSS_PX = 2.5;
 const ORBIT_MARKER_RADIUS_CSS_PX = 4.5;
 const ORBIT_OUTLINE_CSS_PX = 1;
 
-// How far the thumbnail is darkened beneath the orbit, so the orbit is the
-// brightest thing in the panel on any palette.
-const ORBIT_BACKDROP_OPACITY = 0.55;
-
 // Later steps fade toward this opacity, and their dots shrink with them, so
 // the path's direction shows.
 const ORBIT_MIN_OPACITY = 0.45;
@@ -445,8 +441,6 @@ class NavigatorEngine {
     }
 
     ctx.save();
-    ctx.fillStyle = `rgba(0, 0, 0, ${ORBIT_BACKDROP_OPACITY})`;
-    ctx.fillRect(0, 0, size, size);
     ctx.lineCap = "round";
     // Each step's line runs to it from the step before.
     const strokeLines = (steps: number[], alpha: number) => {

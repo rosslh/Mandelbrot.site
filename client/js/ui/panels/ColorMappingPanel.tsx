@@ -142,7 +142,7 @@ export function ColorMappingPanel(): JSX.Element {
         </>
       }
     >
-      <div class="input-wrapper">
+      <div class="input-wrapper single-line">
         <HelpLabel
           for="coloringMethod"
           help="How pixels are colored. Standard: escape time. Distance estimate: distance to the set boundary, for a crisp image. Atom domains: the period of the pixel's atom domain on a categorical palette."

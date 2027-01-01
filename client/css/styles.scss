@@ -504,6 +504,24 @@ datalist {
     width: 100%;
   }
 
+  // For a label slightly too long for the row: the field narrows to fit. Touch
+  // layouts are wider, and need the wrapping for the help text.
+  &.single-line {
+    flex-wrap: nowrap;
+
+    @media #{media.$touch} {
+      flex-wrap: wrap;
+    }
+
+    > :first-child {
+      flex: none;
+    }
+
+    > select {
+      min-width: 0;
+    }
+  }
+
   &.align-start {
     align-items: flex-start;
 
@@ -674,12 +692,11 @@ datalist {
   }
 
   .navigator-readout-row {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    // Also the space between the lines when a long value wraps.
-    gap: var(--space-8);
+    display: grid;
+    // A long value wraps within its own column.
+    grid-template-columns: auto 1fr;
+    align-items: baseline;
+    gap: var(--space-16);
   }
 
   .navigator-readout-label {
@@ -704,6 +721,7 @@ datalist {
   .navigator-readout-value {
     font-size: var(--font-size-xs);
     font-variant-numeric: tabular-nums;
+    text-align: right;
   }
 }
 
