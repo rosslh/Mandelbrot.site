@@ -1,6 +1,7 @@
 import type MandelbrotMap from "./MandelbrotMap";
 import type { RenderFrame } from "./RegionRenderer";
-import { fittedCdfForRender, fittedRangeForRender } from "./TileCache";
+import { maths } from "./maths";
+import { buildPaletteCdf, measureRender } from "./TileCache";
 import { renderSettingsFingerprint, standaloneColoring } from "./config";
 import type { ColoringOptions, TileRect } from "./protocol";
 import { FULL_SET_ZOOM } from "./magnification";
@@ -116,25 +117,17 @@ class MinimapView {
    * imaginary coordinate. */
   private tileRect(): TileRect {
     const zoom = FULL_SET_ZOOM;
-    return {
-      xMin: this.map.tileCoordinateForOffset(
-        MINIMAP_CENTER_RE - MINIMAP_HALF_EXTENT,
-        zoom,
-      ),
-      xMax: this.map.tileCoordinateForOffset(
-        MINIMAP_CENTER_RE + MINIMAP_HALF_EXTENT,
-        zoom,
-      ),
-      yMin: this.map.tileCoordinateForOffset(
-        -(MINIMAP_CENTER_IM + MINIMAP_HALF_EXTENT),
-        zoom,
-      ),
-      yMax: this.map.tileCoordinateForOffset(
-        -(MINIMAP_CENTER_IM - MINIMAP_HALF_EXTENT),
-        zoom,
-      ),
+    const [xMin, yMin] = maths().tile_at_offset(
+      MINIMAP_CENTER_RE - MINIMAP_HALF_EXTENT,
+      MINIMAP_CENTER_IM + MINIMAP_HALF_EXTENT,
       zoom,
-    };
+    );
+    const [xMax, yMax] = maths().tile_at_offset(
+      MINIMAP_CENTER_RE + MINIMAP_HALF_EXTENT,
+      MINIMAP_CENTER_IM - MINIMAP_HALF_EXTENT,
+      zoom,
+    );
+    return { xMin, xMax, yMin, yMax, zoom };
   }
 
   /** The coloring options for the minimap's render and recolor: the
@@ -219,18 +212,16 @@ class MinimapView {
       // distribution, not the full set's.
       let image = response.image;
       if (standardMode && response.values) {
-        const range = fittedRangeForRender(response, size, size);
-        if (range) {
-          const cdf = fittedCdfForRender(
-            response,
-            size,
-            size,
-            range,
+        const stats = measureRender(response, size, size);
+        if (stats) {
+          const cdf = buildPaletteCdf(
+            stats,
+            stats.fitted,
             this.map.config.histogramColoring / 100,
           );
           image = await this.map.regionRenderer.recolor(
             response.values,
-            this.minimapColoring(cdf, range),
+            this.minimapColoring(cdf, stats.fitted),
           );
         }
       }

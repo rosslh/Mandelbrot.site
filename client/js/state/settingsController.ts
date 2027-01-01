@@ -24,7 +24,7 @@ import {
   settingsSchema,
   SliderSpec,
 } from "../config";
-import { isValidDecimalCoordinate } from "../highPrecision";
+import { isValidDecimalCoordinate } from "../decimalCoordinate";
 import { zoomFromMagnification } from "../magnification";
 
 export type ResetSpec = {

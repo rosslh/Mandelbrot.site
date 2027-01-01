@@ -1,9 +1,15 @@
 #![allow(clippy::too_many_arguments)]
 
+mod coordinates;
+mod fixed_point;
 mod float_exp;
+mod gpu_tile;
 mod nucleus;
+mod orbit;
+mod palette_fit;
 mod perturbation;
 mod sample_average;
+mod steady_colors;
 mod utils;
 
 use once_cell::sync::Lazy;

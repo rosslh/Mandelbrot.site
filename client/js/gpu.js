@@ -56,12 +56,14 @@ async function withWatchdog(work) {
 
 /** Starts the GPU and builds the kernel, or throws a GpuStoppedError.
  *
+ * `maths` is the Rust module, which does the CPU's share of each tile.
+ *
  * `inject` is a test-only failure (gpuPreference.ts): "shader" (invalid
  * WGSL), "start-hang" (starting never finishes), "lost" (the device is
  * destroyed once ready), "render-hang" (rendering never finishes), "tile"
  * (every render after the first throws while the device stays up) or
  * "drop-<job>" (that GPU job is lost without an error, see gpuPerturb.js). */
-export async function createGpuLane({ inject = null } = {}) {
+export async function createGpuLane({ maths, inject = null }) {
   let device = null;
   let stopped = false;
   const stop = () => {
@@ -78,7 +80,7 @@ export async function createGpuLane({ inject = null } = {}) {
       stopped = true;
     });
     if (inject === "start-hang") await never();
-    return createPerturbKernel(device, {
+    return createPerturbKernel(device, maths, {
       breakShader: inject === "shader",
       dropJob: inject?.startsWith("drop-") ? inject.slice(5) : null,
     });

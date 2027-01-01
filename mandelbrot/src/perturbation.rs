@@ -65,7 +65,7 @@ pub const MAX_PERTURBED_EXPONENT: u32 = 64;
 /// Matches the tile coordinate system of the Leaflet client: a tile position
 /// `v` at zoom `z` maps to `(v / 2^(z-2)) * (tileSize / 128) - 4` with a tile
 /// size of 200 pixels.
-const TILE_SPACE_SCALE: f64 = 200.0 / 128.0;
+pub const TILE_SPACE_SCALE: f64 = 200.0 / 128.0;
 
 /// Converts a fractional tile coordinate at `tile_zoom` to an offset from the
 /// world origin, before the additional `2^-zoom_offset` deep-zoom scaling.

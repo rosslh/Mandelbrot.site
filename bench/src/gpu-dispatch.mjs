@@ -11,6 +11,7 @@
 // pessimistic. It still refuses to run without a hardware adapter.
 
 import { isHardwareWebGPU, probeGpu } from "./gpu-probe.mjs";
+import { loadMathsInPage } from "./maths.mjs";
 import { caseToWasmArgs } from "./normalize.mjs";
 import { startSession } from "./session.mjs";
 
@@ -79,12 +80,15 @@ async function main() {
     console.log(
       `Adapter: ${report.adapter?.vendor ?? "?"} / ${report.adapter?.architecture ?? "?"}`,
     );
+    await loadMathsInPage(session.page);
     await session.page.evaluate(async (pool) => {
       const module = await import("/client/js/gpu.js");
       window.gpuModule = module;
       window.lanes = [];
       for (let i = 0; i < pool; i++)
-        window.lanes.push(await module.createGpuLane());
+        window.lanes.push(
+          await module.createGpuLane({ maths: window.maths }),
+        );
       // Renders `payload` on `count` lanes at once; per-lane wall times (ms)
       // and the steps the first lane's escapers counted.
       window.timeRender = async (payload, count) => {
@@ -112,7 +116,7 @@ async function main() {
     for (const benchCase of cases) {
       const payload = request(benchCase);
       const covered = await session.page.evaluate(
-        (p) => window.gpuModule.gpuLimit(p) === null,
+        (p) => window.gpuModule.gpuLimit(p, window.maths) === null,
         payload,
       );
       const work =

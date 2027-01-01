@@ -38,7 +38,7 @@ https://github.com/user-attachments/assets/9d825ade-b058-48c2-b6b8-523e63046b01
 - Tune the image with iteration, resolution, palette, and exponent controls, including multibrot exponents.
 - Choose between escape-time, distance-estimate, and atom-domain (period) coloring, with histogram equalization, palette auto-fit, and a live iteration histogram. Color changes recolor cached pixels instantly instead of re-rendering.
 - Inspect any point with a ctrl+hover tooltip showing full-precision coordinates, escape time, distance to the set boundary, and orbit period.
-- Preview the Julia set for the point under your cursor in a navigator panel that doubles as a full-set minimap.
+- Preview the Julia set and orbit for the point under your cursor in a navigator panel that doubles as a full-set minimap.
 - Pin, rename, and revisit interesting locations from the sidebar.
 - Export high-resolution PNGs with a preview of the framing and colors and view parameters embedded in the metadata, plus optional raw iteration data, or record a zoom animation as a video.
 - Share links that preserve the exact location, zoom level, and rendering settings.

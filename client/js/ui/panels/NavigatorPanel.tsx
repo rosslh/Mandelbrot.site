@@ -6,6 +6,7 @@ import NavigatorEngine, {
   NAVIGATOR_CANVAS_LABELS,
   NAVIGATOR_HINTS,
   NAVIGATOR_TOUCH_HINTS,
+  ORBIT_HINT,
 } from "../NavigatorEngine";
 import type { NavigatorMode } from "../../state/uiState";
 import { type ChoiceOption, SegmentedChoice } from "../controls";
@@ -27,18 +28,25 @@ export function NavigatorPanel(): JSX.Element {
   // The Julia parameter readout ("c = …"); reported by the engine, cleared
   // in minimap mode.
   const coordinates = useSignal("");
+  const orbitIterations = useSignal("");
   const mode = ui.navigatorMode.value;
   const noHover = useMediaQuery("(hover: none)");
+  const hint = (noHover ? NAVIGATOR_TOUCH_HINTS : NAVIGATOR_HINTS)[mode];
+  const orbitShown = mode === "julia" && ui.showOrbit.value;
 
   useEffect(() => {
     const engine = new NavigatorEngine(map, {
       canvas: canvasRef.current!,
       getMode: () => ui.navigatorMode.peek(),
+      getShowOrbit: () => ui.showOrbit.peek(),
       // Laid out: the panel is open, and so is the settings sheet that holds
       // it in the compact layout.
       isPanelOpen: () => canvasRef.current!.clientWidth > 0,
       onCoordinates: (text) => {
         coordinates.value = text;
+      },
+      onOrbitIterations: (text) => {
+        orbitIterations.value = text;
       },
     });
     engineRef.current = engine;
@@ -65,6 +73,11 @@ export function NavigatorPanel(): JSX.Element {
     engineRef.current?.handleModeChanged();
   });
 
+  useSignalEffect(() => {
+    void ui.showOrbit.value;
+    engineRef.current?.paintJulia();
+  });
+
   return (
     <Panel id="juliaSet" summary={<span>Navigator</span>}>
       <SegmentedChoice
@@ -77,7 +90,8 @@ export function NavigatorPanel(): JSX.Element {
         }}
       />
       <p class="secondary" id="navigatorHint">
-        {(noHover ? NAVIGATOR_TOUCH_HINTS : NAVIGATOR_HINTS)[mode]}
+        {hint}
+        {orbitShown && ORBIT_HINT}.
       </p>
       <div id="navigatorThumbnail">
         <canvas
@@ -86,9 +100,43 @@ export function NavigatorPanel(): JSX.Element {
           aria-label={NAVIGATOR_CANVAS_LABELS[mode]}
         ></canvas>
       </div>
-      <p class="secondary" id="navigatorCoordinates">
-        {coordinates}
-      </p>
+      {mode === "julia" && (
+        <div id="navigatorReadout">
+          <div class="navigator-readout-row">
+            <span class="navigator-readout-label">
+              {orbitShown && (
+                <span class="navigator-point" aria-hidden="true" />
+              )}
+              c
+            </span>
+            <span class="navigator-readout-value" id="navigatorCoordinates">
+              {coordinates}
+            </span>
+          </div>
+          <div class="navigator-readout-row">
+            <div class="checkbox-wrapper">
+              <input
+                type="checkbox"
+                id="showOrbit"
+                name="showOrbit"
+                checked={orbitShown}
+                onChange={(event) => {
+                  ui.showOrbit.value = event.currentTarget.checked;
+                }}
+              />
+              <label for="showOrbit">Orbit</label>
+            </div>
+            {orbitShown && (
+              <span
+                class="navigator-readout-value"
+                id="navigatorOrbitIterations"
+              >
+                {orbitIterations}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
     </Panel>
   );
 }

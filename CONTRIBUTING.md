@@ -58,7 +58,7 @@ Run these from the `client` directory:
 - `npm run typecheck`: check TypeScript types.
 - `npm run lint`: run ESLint and Rust clippy.
 - `npm run format`: format TypeScript, CSS, HTML, and Rust files.
-- `npm run test`: run the Rust test suite.
+- `npm run test`: run the Rust test suite. It covers all the maths.
 - `npm run clean`: remove local dependencies, caches, and build output.
 
 ### Project Structure
@@ -69,11 +69,39 @@ Important paths:
 - [`mandelbrot/src/perturbation.rs`](mandelbrot/src/perturbation.rs): deep-zoom rendering via perturbation theory.
 - [`mandelbrot/src/float_exp.rs`](mandelbrot/src/float_exp.rs): extended-exponent floats for very deep zooms.
 - [`mandelbrot/src/lib_test.rs`](mandelbrot/src/lib_test.rs): Rust tests and snapshots.
-- [`client/js`](client/js): front-end behavior, tile mapping, and controls.
+- [`mandelbrot/src/coordinates.rs`](mandelbrot/src/coordinates.rs): conversions between map positions and complex-plane coordinates.
+- [`client/js`](client/js): front-end behavior, tile loading, and controls.
+- [`client/js/maths.ts`](client/js/maths.ts): the Rust functions the page calls directly.
 - [`client/html`](client/html): HTML templates.
 - [`client/css`](client/css): styles. See its [design system guide](client/css/README.md) before adding interface.
 - [`client/blog`](client/blog): blog content.
 - [`bench`](bench): WebAssembly performance benchmark harness (see [`bench/README.md`](bench/README.md)).
+
+### Where Maths Lives
+
+All maths lives in Rust, in [`mandelbrot/src`](mandelbrot/src), with tests. The client calls it and never repeats it, so a formula has one implementation, and the picture, the readouts and the exports agree.
+
+Maths here means anything that computes something about the fractal or its picture:
+
+- iteration: orbits, escape times, periods, distances;
+- the complex plane: coordinates, offsets, precision, and the pixel spacing of a tile;
+- escape values: histograms, palette fitting, smoothing;
+- colors: palettes, blending, averaging samples.
+
+These stay in TypeScript:
+
+- layout: screen pixels, tile positions, zoom levels, pointer distances, charts, and where a known point falls on a canvas;
+- planning: which tiles, frames or samples to render, and when;
+- text: formatting numbers, and checking what someone typed.
+
+WebGPU shaders are the one exception, because they cannot be Rust. A shader follows the Rust renderer's formulas and is judged against exact results with `bench/src/gpu-check.mjs`. The CPU's share of its work is still Rust ([`gpu_tile.rs`](mandelbrot/src/gpu_tile.rs)).
+
+The Rust module runs in two places:
+
+- **In the worker pool**, for rendering and anything else that takes more than a few milliseconds. Requests queue behind the tiles.
+- **On the page**, through `maths()` in [`client/js/maths.ts`](client/js/maths.ts), for quick calculations that are needed at once, such as the coordinates under the cursor. These block the page, so keep them short.
+
+ESLint rejects `BigInt` and arbitrary-precision libraries in `client/js`, the surest signs of maths in the wrong place. The rest is up to review.
 
 ### Performance Changes
 

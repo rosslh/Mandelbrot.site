@@ -142,7 +142,7 @@ export function shiftOrigin(payload, tiles) {
   return payload;
 }
 
-// Same DECIMAL_PATTERN the client applies (client/js/highPrecision.ts).
+// Same DECIMAL_PATTERN the client applies (client/js/decimalCoordinate.ts).
 export function isValidCoordinate(value) {
   return (
     typeof value === "string" &&

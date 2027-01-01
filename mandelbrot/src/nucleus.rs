@@ -32,6 +32,7 @@
 use dashu::base::{BitTest, UnsignedAbs};
 use dashu::integer::IBig;
 
+use crate::fixed_point::f64_parts;
 use crate::float_exp::{exp_value_less_than, ComplexExp};
 use crate::perturbation::{parse_decimal, tile_coordinate_offset, BigFloat};
 
@@ -467,24 +468,6 @@ fn divide(a: &ComplexExp, b: &ComplexExp) -> Option<ComplexExp> {
         (a.im * b.re - a.re * b.im) / denominator,
         a.exp - b.exp,
     ))
-}
-
-/// Splits a finite `f64` into an integer mantissa and power-of-two exponent
-/// with `x = mantissa * 2^exponent` exactly.
-fn f64_parts(x: f64) -> (i64, i64) {
-    if x == 0.0 || !x.is_finite() {
-        return (0, 0);
-    }
-    let bits = x.to_bits();
-    let sign = if bits >> 63 == 1 { -1 } else { 1 };
-    let exponent_field = ((bits >> 52) & 0x7ff) as i64;
-    let fraction = (bits & ((1u64 << 52) - 1)) as i64;
-    let (mantissa, exponent) = if exponent_field == 0 {
-        (fraction, -1074)
-    } else {
-        (fraction | (1i64 << 52), exponent_field - 1075)
-    };
-    (sign * mantissa, exponent)
 }
 
 /// `mantissa * 2^exponent` as a big float (exact).

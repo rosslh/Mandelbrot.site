@@ -666,11 +666,44 @@ datalist {
     image-rendering: pixelated;
   }
 
-  #navigatorCoordinates {
-    margin: 0;
+  // Labels on the left and values on the right, as under the histogram.
+  #navigatorReadout {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .navigator-readout-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    // Also the space between the lines when a long value wraps.
+    gap: var(--space-8);
+  }
+
+  .navigator-readout-label {
+    display: flex;
+    align-items: center;
+    gap: var(--space-8);
+  }
+
+  // The dot that marks c in the drawing, centered over the checkbox below it.
+  .navigator-point {
+    width: 9px;
+    height: 9px;
+    margin: 0 2px;
+    background-color: var(--color-accent);
+    border-radius: 50%;
+
+    @media #{media.$touch} {
+      margin: 0 7.5px;
+    }
+  }
+
+  .navigator-readout-value {
+    font-size: var(--font-size-xs);
     font-variant-numeric: tabular-nums;
-    // Reserve a line so the thumbnail doesn't jump when the readout appears.
-    min-height: 1em;
   }
 }
 

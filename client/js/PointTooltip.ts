@@ -2,8 +2,8 @@ import * as L from "leaflet";
 import throttle from "lodash/throttle";
 import type MandelbrotMap from "./MandelbrotMap";
 import { copyText, lastInputWasTouch } from "./device";
-import { displayDigitsForZoom } from "./highPrecision";
 import { addLongPressListener } from "./longPress";
+import { maths } from "./maths";
 
 const LOG10_2 = Math.log10(2);
 
@@ -23,7 +23,7 @@ const SUPERSCRIPTS: Record<string, string> = {
 };
 
 // Deep-zoom coordinates run to hundreds of digits, so displayed values are
-// trimmed to the decimals the cursor can distinguish (displayDigitsForZoom)
+// trimmed to the decimals the cursor can distinguish (display_decimal_places)
 // and then, when still long, shown head…tail. The head keeps the sign and
 // magnitude; the tail keeps the digits that change as the cursor moves.
 // The full-precision center coordinate remains in the Location panel.
@@ -338,7 +338,9 @@ class PointTooltip {
 
   private show(containerPoint: L.Point, latLng: L.LatLng) {
     const { re, im } = this.map.coordinatesAtLatLng(latLng);
-    const displayDigits = displayDigitsForZoom(this.map.effectiveZoom);
+    const displayDigits = maths().display_decimal_places(
+      this.map.effectiveZoom,
+    );
     this.reElement.textContent = `Re: ${formatCoordinate(re, displayDigits)}`;
     this.imElement.textContent = `Im: ${formatCoordinate(im, displayDigits)}`;
     this.showOffsetFromCenter(latLng, displayDigits);

@@ -1,5 +1,6 @@
 import { expose } from "threads/worker";
 import { composeLayerTile } from "./layerTile";
+import { loadWasm } from "./loadWasm";
 import initOxipngST, {
   optimise as optimiseST,
 } from "../node_modules/@jsquash/oxipng/codec/pkg/squoosh_oxipng.js";
@@ -13,30 +14,8 @@ async function ensureOxipngInitialized() {
   }
 }
 
-// Relaxed-SIMD feature probe (wasm-feature-detect's detection module: a
-// v128-returning function ending in i8x16.relaxed_swizzle). Engines with
-// relaxed SIMD (Chrome 114+/Firefox 125+) validate it and get the hardware-
-// FMA build (pkg-relaxed, ~30% faster quadratic escape loop); engines
-// without it (all Safari) fail validation and get the byte-exact simd128
-// build. The two pkgs are separate lazy chunks, so each visitor downloads
-// only the one their engine selected (the service worker precaches both in
-// the background for offline use). Output between the two builds differs by
-// float-rounding class only, gated by the statistical-equivalence tier
-// (bench/LOG.md 2026-07-10).
-const supportsRelaxedSimd = WebAssembly.validate(
-  new Uint8Array([
-    0, 97, 115, 109, 1, 0, 0, 0, 1, 5, 1, 96, 0, 1, 123, 3, 2, 1, 0, 10, 15, 1,
-    13, 0, 65, 1, 253, 15, 65, 2, 253, 15, 253, 128, 2, 11,
-  ]),
-);
-
-(supportsRelaxedSimd
-  ? import("../../mandelbrot/pkg-relaxed")
-  : import("../../mandelbrot/pkg")
-)
+loadWasm()
   .then(async (wasm) => {
-    wasm.init();
-
     // The payload object passes straight through to the wasm entrypoint;
     // its shape mirrors the serde `TileRenderOptions` struct (and the
     // TileRenderPayload type in protocol.ts).
@@ -190,7 +169,7 @@ const supportsRelaxedSimd = WebAssembly.validate(
     const getGpuTile = async (params, { inject }) => {
       const { createGpuLane } = await import("./gpu.js");
       if (!gpuLane?.usable) {
-        gpuLane = await createGpuLane({ inject });
+        gpuLane = await createGpuLane({ inject, maths: wasm });
       }
       const { values, ...stats } = await gpuLane.renderValues(params);
       return {
@@ -201,14 +180,12 @@ const supportsRelaxedSimd = WebAssembly.validate(
       };
     };
 
-    const getWasmTile = (params) => {
-      const tile = computeTile(params);
-
-      // Copy the fields out and free the wasm-bindgen struct; it is not
-      // garbage collected.
+    // Copies a rendered tile's fields out and frees the wasm-bindgen struct; it
+    // is not garbage collected.
+    const unpackTile = (tile, { includeImage = true, includeValues }) => {
       const result = {
-        image: params.includeImage === false ? new Uint8Array() : tile.image,
-        values: params.includeValues ? tile.values : null,
+        image: includeImage ? tile.image : new Uint8Array(),
+        values: includeValues ? tile.values : null,
         minIter: tile.min_iter >= 0 ? tile.min_iter : null,
         maxIter: tile.max_iter >= 0 ? tile.max_iter : null,
         // Precision tier that rendered this tile, for the diagnostics
@@ -220,21 +197,10 @@ const supportsRelaxedSimd = WebAssembly.validate(
       return result;
     };
 
+    const getWasmTile = (params) => unpackTile(computeTile(params), params);
+
     // Julia set thumbnail for the parameter c under the cursor (issue #12).
-    // Reuses the tile struct (image + stats), so it frees the wasm-bindgen
-    // object the same way getTile does.
-    const getJulia = (params) => {
-      const tile = wasm.render_julia(params);
-      const result = {
-        image: tile.image,
-        values: params.includeValues ? tile.values : null,
-        minIter: tile.min_iter >= 0 ? tile.min_iter : null,
-        maxIter: tile.max_iter >= 0 ? tile.max_iter : null,
-        tier: tile.tier,
-      };
-      tile.free();
-      return result;
-    };
+    const getJulia = (params) => unpackTile(wasm.render_julia(params), params);
 
     // One tile of a zoom animation's layers, returned as the parts of the
     // video's frames it covers. The samples stay here: there are many more of
@@ -255,8 +221,7 @@ const supportsRelaxedSimd = WebAssembly.validate(
         colorings,
         frameWidth,
         frameHeight,
-        (entries, coloring) => wasm.recolor_tile(entries, coloring),
-        (...args) => new wasm.IndexedSamples(...args),
+        wasm,
       );
     };
 

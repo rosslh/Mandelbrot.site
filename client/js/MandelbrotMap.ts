@@ -21,18 +21,14 @@ import { ConfigStore } from "./state/configStore";
 import { displayDensity } from "./state/displayDensity";
 import {
   CalculateRequest,
+  PointLocation,
   RecolorResponse,
   TaskThread,
   TileRect,
   TileRenderPayload,
   WorkerRequest,
 } from "./protocol";
-import {
-  decimalDigitsForZoom,
-  offsetCoordinate,
-  roundDecimalString,
-  scaledDifference,
-} from "./highPrecision";
+import { loadMaths, maths } from "./maths";
 import { drawTierOverlay } from "./tierOverlay";
 import { gpuLimit, prefersGpu } from "./gpuSupport";
 import { gpuFailureInjection } from "./state/gpuPreference";
@@ -203,7 +199,7 @@ class MandelbrotMap extends L.Map {
     // constructed — and so before the pool spawns or any tile is requested:
     // the spawn warmups are chosen by the view's depth and power, and the
     // first (and only) tile batch should be the target view.
-    await this.createPool();
+    await Promise.all([loadMaths(), this.createPool()]);
     this.regionRenderer = new RegionRenderer(this);
     this.mandelbrotLayer = new MandelbrotLayer().addTo(this);
     this.applyUpscalingStyle();
@@ -357,20 +353,17 @@ class MandelbrotMap extends L.Map {
     return this.getZoom() + this.zoomOffset;
   }
 
-  /** The offset of a tile coordinate from the world origin, before the
-   * additional 2^-zoomOffset deep-zoom scaling. */
-  tileCoordinateOffset(value: number, zoom: number): number {
-    const scaleFactor = this.mandelbrotLayer.getTileSize().x / 128;
-    return (value / 2 ** (zoom - 2)) * scaleFactor - 4;
-  }
-
-  /** The tile coordinate at `zoom` whose `tileCoordinateOffset` is the given
-   * offset from the world origin — the inverse mapping, for callers that pin
-   * a region in complex-plane units (like the minimap's fixed window) and
-   * need its tile-space bounds. */
-  tileCoordinateForOffset(offset: number, zoom: number): number {
-    const scaleFactor = this.mandelbrotLayer.getTileSize().x / 128;
-    return ((offset + 4) / scaleFactor) * 2 ** (zoom - 2);
+  /** A tile position at `zoom`, with the map's origin and zoom offset: all that
+   * Rust needs to place it in the complex plane. */
+  pointLocation({ x, y }: TilePosition, zoom: number): PointLocation {
+    return {
+      originRe: this.origin.re,
+      originIm: this.origin.im,
+      tileX: x,
+      tileY: y,
+      tileZoom: zoom,
+      zoomOffset: this.zoomOffset,
+    };
   }
 
   latLngToTilePosition(latLng: L.LatLng, z: number): TilePosition {
@@ -382,26 +375,19 @@ class MandelbrotMap extends L.Map {
   }
 
   /** The complex-plane coordinates of a map location as arbitrary-precision
-   * decimal strings. */
+   * decimal strings, rounded well below a pixel. */
   coordinatesAtLatLng(latLng: L.LatLng): { re: string; im: string } {
     const zoom = this.getZoom();
-    const position = this.latLngToTilePosition(latLng, zoom);
-    const digits = decimalDigitsForZoom(this.effectiveZoom);
-
-    return {
-      re: offsetCoordinate(
-        this.origin.re,
-        this.tileCoordinateOffset(position.x, zoom),
-        this.zoomOffset,
-        digits,
-      ),
-      im: offsetCoordinate(
-        this.origin.im,
-        -this.tileCoordinateOffset(position.y, zoom),
-        this.zoomOffset,
-        digits,
-      ),
-    };
+    const { x, y } = this.latLngToTilePosition(latLng, zoom);
+    const [re, im] = maths().coordinates_at_tile(
+      this.origin.re,
+      this.origin.im,
+      x,
+      y,
+      zoom,
+      this.zoomOffset,
+    );
+    return { re, im };
   }
 
   /** The current view center as arbitrary-precision decimal strings. */
@@ -410,9 +396,8 @@ class MandelbrotMap extends L.Map {
   }
 
   /** The complex-plane offset of a map location from the view center, as
-   * ordinary floats. `tileCoordinateOffset` is affine, so the difference of
-   * two offsets is exact in f64 even where the absolute coordinates need
-   * arbitrary precision; the shared `2^-zoomOffset` deep-zoom scale is
+   * ordinary floats, which hold it where the absolute coordinates need
+   * arbitrary precision. The shared `2^-zoomOffset` deep-zoom scale is
    * returned separately (as `zoomOffset`) so a caller can render the tiny
    * value in scientific notation without underflowing f64. */
   offsetFromCenterAtLatLng(latLng: L.LatLng): {
@@ -423,35 +408,32 @@ class MandelbrotMap extends L.Map {
     const zoom = this.getZoom();
     const cursor = this.latLngToTilePosition(latLng, zoom);
     const center = this.latLngToTilePosition(this.getCenter(), zoom);
-
-    return {
-      re:
-        this.tileCoordinateOffset(cursor.x, zoom) -
-        this.tileCoordinateOffset(center.x, zoom),
-      im:
-        this.tileCoordinateOffset(center.y, zoom) -
-        this.tileCoordinateOffset(cursor.y, zoom),
-      zoomOffset: this.zoomOffset,
-    };
+    const [re, im] = maths().offset_between_tiles(
+      center.x,
+      center.y,
+      cursor.x,
+      cursor.y,
+      zoom,
+    );
+    return { re, im, zoomOffset: this.zoomOffset };
   }
 
-  /** The absolute complex coordinate of a map location as ordinary f64. Only
-   * meaningful at shallow zoom (where `zoomOffset` is 0 and the origin fits in
-   * f64); deep-zoom callers must use the arbitrary-precision
-   * `coordinatesAtLatLng`. Used by the Julia panel, whose parameter `c` is an
-   * f64 pair. */
+  /** The absolute complex coordinate of a map location as ordinary f64, for
+   * uses where a deep view may collapse to one point; anything that must tell
+   * its pixels apart needs `coordinatesAtLatLng`. Used by the Julia panel, whose
+   * parameter `c` is an f64 pair, and the minimap. */
   complexAtLatLngFloat(latLng: L.LatLng): { re: number; im: number } {
     const zoom = this.getZoom();
-    const position = this.latLngToTilePosition(latLng, zoom);
-    const scale = 2 ** -this.zoomOffset;
-    return {
-      re:
-        Number(this.origin.re) +
-        this.tileCoordinateOffset(position.x, zoom) * scale,
-      im:
-        Number(this.origin.im) -
-        this.tileCoordinateOffset(position.y, zoom) * scale,
-    };
+    const { x, y } = this.latLngToTilePosition(latLng, zoom);
+    const [re, im] = maths().float_coordinates_at_tile(
+      this.origin.re,
+      this.origin.im,
+      x,
+      y,
+      zoom,
+      this.zoomOffset,
+    );
+    return { re, im };
   }
 
   get paletteCdf(): Float32Array | null {
@@ -497,7 +479,7 @@ class MandelbrotMap extends L.Map {
     let changed = false;
 
     if (this.config.paletteAutoFit) {
-      const range = this.tileCache.detectedRange(this.mapBoundsInTileSpace);
+      const range = this.tileCache.viewStats(this.mapBoundsInTileSpace)?.fitted;
       if (range) {
         changed =
           this.config.paletteMinIter !== range.min ||
@@ -855,12 +837,10 @@ class MandelbrotMap extends L.Map {
     }
 
     // The wasm refines the nucleus to 64 bits below the pixel size; keep
-    // that many (decimalDigitsForZoom already adds 32 bits of headroom).
-    const digits = decimalDigitsForZoom(this.effectiveZoom + 32);
-    this.panToCoordinates(
-      roundDecimalString(nucleus.re, digits),
-      roundDecimalString(nucleus.im, digits),
-    );
+    // that many, 32 more than coordinates usually have.
+    const round = (value: string) =>
+      maths().round_coordinate(value, this.effectiveZoom, 32);
+    this.panToCoordinates(round(nucleus.re), round(nucleus.im));
   }
 
   /** The map location of arbitrary-precision coordinates at a Leaflet zoom:
@@ -868,13 +848,13 @@ class MandelbrotMap extends L.Map {
    * taken in decimal, so this is accurate to f64 in map units (far below a
    * pixel) for any location near the view, at any depth. */
   latLngAtCoordinates(re: string, im: string, zoom: number): L.LatLng {
-    const x = this.tileCoordinateForOffset(
-      scaledDifference(re, this.origin.re, this.zoomOffset),
+    const [x, y] = maths().tile_at_coordinates(
+      this.origin.re,
+      this.origin.im,
+      re,
+      im,
       zoom,
-    );
-    const y = this.tileCoordinateForOffset(
-      -scaledDifference(im, this.origin.im, this.zoomOffset),
-      zoom,
+      this.zoomOffset,
     );
     return this.unproject(
       L.point(x, y).scaleBy(this.mandelbrotLayer.getTileSize()),
@@ -1025,8 +1005,8 @@ class MandelbrotMap extends L.Map {
     const { renderer } = this.config;
     return (
       renderer !== "cpu" &&
-      gpuLimit(payload) === null &&
-      (renderer === "gpu" || prefersGpu(payload))
+      gpuLimit(payload, maths()) === null &&
+      (renderer === "gpu" || prefersGpu(payload, maths()))
     );
   }
 
@@ -1063,8 +1043,9 @@ class MandelbrotMap extends L.Map {
   /** Describes who draws the current view. While it loads this is who has been
    * asked to; once loaded, who did, as failed GPU tiles fall back to wasm. */
   private updateRendererStatus() {
-    // Every tile of a view shares the properties that decide the route.
-    const zoom = this.getZoom();
+    // Every tile of a view shares the properties that decide the route. Tiles
+    // have whole zooms, even where the view's is fractional.
+    const zoom = Math.round(this.getZoom());
     const payload = this.mandelbrotLayer.buildTilePayload({
       xMin: 0,
       xMax: 1,
@@ -1089,7 +1070,7 @@ class MandelbrotMap extends L.Map {
     if (renderer === "auto") {
       this.rendererStatusSignal.value = usesGpu ? "Using GPU" : "Using CPU";
     } else {
-      const limit = gpuLimit(payload);
+      const limit = gpuLimit(payload, maths());
       this.rendererStatusSignal.value = usesGpu
         ? ""
         : `Using CPU${limit ? `: ${limit}` : ""}`;

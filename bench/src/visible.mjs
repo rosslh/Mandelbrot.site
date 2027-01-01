@@ -5,10 +5,9 @@
 // the palette at least as much as the site's fit to the whole viewport, so
 // differences show up at least as strongly as on the site.
 
-import { fittedRangeForRender } from "../../client/js/TileCache.ts";
+import { loadMaths } from "./maths.mjs";
 
-// fittedRangeForRender only reads the tile's size off the canvas.
-globalThis.document ??= { createElement: () => ({}) };
+const maths = await loadMaths();
 
 /** The site's palette window for one tile of values (Infinity = interior),
  * or null when nothing escapes. */
@@ -20,16 +19,21 @@ export function paletteWindow(values, width) {
     if (value < minIter) minIter = value;
     if (value > maxIter) maxIter = value;
   }
-  return fittedRangeForRender(
-    {
-      values,
-      minIter: maxIter > -Infinity ? Math.ceil(minIter) : null,
-      maxIter: maxIter > -Infinity ? Math.ceil(maxIter) : null,
-      tier: 0,
-    },
-    width,
-    values.length / width,
+  if (maxIter === -Infinity) return null;
+  // As if the tile filled the viewport.
+  const histogram = maths.view_histogram(
+    Float64Array.of(0, 1, 0, 1),
+    Float64Array.of(
+      0,
+      0,
+      width,
+      values.length / width,
+      Math.ceil(minIter),
+      Math.ceil(maxIter),
+    ),
+    [values],
   );
+  return histogram.fitted;
 }
 
 /** The client's default coloring (config.ts defaultConfig) over a window. */

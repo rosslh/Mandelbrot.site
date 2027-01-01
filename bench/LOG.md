@@ -5290,3 +5290,39 @@ at load 25–89, and the run over the heavy views of `gpu-views.json` was stoppe
 for the same reason. The kernel is unchanged, so the last numbers stand:
 grid-z48-i800 709 → 476 ms and grid-z47-i50000 48.3 → 3.9 s (2026-12-10, before
 the smaller GPU jobs). Re-time z46–z60 on a quiet machine, light views above all.
+
+## 2027-01-01 — All maths moves to Rust (Ross)
+
+Not an experiment: a rule (CONTRIBUTING.md, "Where Maths Lives"), and the
+client maths that broke it moved into the crate. That is coordinates (was
+decimal.js), the palette fit and histogram tables, the animation's ranges and
+steady colors, and the GPU renderer's reference orbit, deltas and smoothing
+(was BigInt). The page now loads the wasm too, for quick calculations that
+can't queue behind tiles. The harness gets the same module from
+`src/maths.mjs`.
+
+**Same pictures.** Tiles byte-identical between the old and new builds on six
+detailed views: z48 i20000 and i800 on the GPU; z20, z48, z85 and z259 on the
+CPU. Zoom video: same error and flicker. `gpu-check` 27/27, `lane-check` over
+`gpu-views.json` 9/9, `verify-e2e` 8/8.
+
+**Faster.** M1 Pro, `run-e2e`, complete builds, load average 15–30 at the start
+(builds take turns, so the comparison holds better than the absolute times):
+
+| view | old | new | |
+|---|---|---|---|
+| home, z3 (15 rounds) | 169 ms | 139 ms | −17.8% |
+| grid-z48-i800 (5) | 415 ms | 318 ms | −23.3% |
+| grid-z48-i20000 (5) | 557 ms | 442 ms | −20.7% |
+| grid-z48-i48000 (5) | 3119 ms | 3049 ms | −2.2%, not significant |
+
+Which part of the change saves the time was not separated. In node, against the
+old functions: the palette fit of 40 tiles 20.3 → 5.8 ms, and GPU reference
+orbits 2.5× faster, once they stopped using dashu's big integers (4× slower
+than BigInt) for a fixed-width type (`fixed_point.rs`).
+
+**Size.** wasm 499.6 → 621.8 KiB (brotli 164 → 198 kB), app.js 10.5 kB smaller
+in brotli. Both bundles name the wasm by module id, so webpack emitted it twice
+until ids were taken from module paths (`moduleIds: "hashed"`); keep that, or
+visitors download it twice. run-e2e runs on localhost, so it does not show the
+cost of the extra ~30 kB on a slow connection.

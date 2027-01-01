@@ -150,7 +150,7 @@ export function fnv1a(text) {
   return (hash >>> 0).toString(16).padStart(8, "0");
 }
 
-// Matches decimalDigitsForZoom in client/js/highPrecision.ts: digits needed
+// Matches decimal_places in mandelbrot/src/coordinates.rs: digits needed
 // to distinguish points at this zoom (used for dedupe granularity).
 function significantDigits(zoom) {
   return Math.max(6, Math.ceil((Math.max(zoom, 0) + 32) * 0.30103));

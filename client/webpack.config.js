@@ -74,10 +74,16 @@ const privacyPolicyPlugin = new HtmlWebpackPlugin({
 
 const blogPostPlugins = getBlogPostPlugins();
 
+// Module ids are part of the wasm's file name. Ids taken from module paths are
+// the same in both bundles, so the page and the workers download one file.
+const optimization = { moduleIds: "hashed" };
+
 // The service worker is generated after the build by `generate-sw.js`, which
 // globs the complete `dist` so the app bundle and the worker/WASM (emitted by a
 // separate webpack compilation) are precached together as one consistent set.
 const appConfig = {
+  // The worker's compilation builds the wasm that both import.
+  dependencies: ["worker"],
   entry: "./js/index.ts",
   plugins: [
     new Dotenv({ systemvars: true }),
@@ -132,10 +138,12 @@ const appConfig = {
   },
   output: { path: dist, filename: "app.js" },
   experiments: { asyncWebAssembly: true },
+  optimization,
   devtool: "source-map",
 };
 
 const workerConfig = {
+  name: "worker",
   entry: "./js/worker.js",
   target: "webworker",
   plugins: [
@@ -177,6 +185,7 @@ const workerConfig = {
   },
   output: { path: dist, filename: "worker.js" },
   experiments: { asyncWebAssembly: true },
+  optimization,
   devtool: "source-map",
 };
 

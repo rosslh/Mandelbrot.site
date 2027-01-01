@@ -11,6 +11,37 @@ module.exports = {
   ],
   overrides: [
     {
+      // All maths lives in Rust (see "Where Maths Lives" in CONTRIBUTING.md).
+      files: ["js/**"],
+      rules: {
+        "no-restricted-globals": [
+          2,
+          {
+            name: "BigInt",
+            message: "Maths lives in Rust; see CONTRIBUTING.md.",
+          },
+        ],
+        "no-restricted-syntax": [
+          2,
+          {
+            selector: "Literal[bigint]",
+            message: "Maths lives in Rust; see CONTRIBUTING.md.",
+          },
+        ],
+        "no-restricted-imports": [
+          2,
+          {
+            paths: ["decimal.js", "big.js", "bignumber.js", "mathjs"].map(
+              (name) => ({
+                name,
+                message: "Maths lives in Rust; see CONTRIBUTING.md.",
+              }),
+            ),
+          },
+        ],
+      },
+    },
+    {
       files: ["*.js"],
       rules: {
         "@typescript-eslint/no-var-requires": "off",

@@ -98,7 +98,10 @@ excepted, and everything else is drawn by the wasm lanes.
 - **Only on-screen tiles ask for the GPU.** Exports and animations always
   use wasm, so their output never depends on a device setting. The setting is
   hidden without a hardware adapter and on phones.
-- **There is one GPU kernel**, `client/js/gpuPerturb.js`. The shallow df32
+- **There is one GPU kernel**, `client/js/gpuPerturb.js`. Its shader
+  is WGSL; the CPU's share (reference orbit, deltas, smoothing) is
+  `mandelbrot/src/gpu_tile.rs`. All maths lives in Rust (CONTRIBUTING.md), so
+  the harness loads the module too (`bench/src/maths.mjs`). The shallow df32
   kernel was removed; it is in git history before 2026-12-29.
 - **GPU work is split into jobs** of at most `MAX_JOB_STEPS`, two queued per
   tile, so a slow GPU stays under the ~2 s driver watchdog. Don't raise it for
@@ -762,7 +765,7 @@ policy above. Replace these estimates with measurements as items run.
   the f32 z = Z + dz drops dz below ulp(Z), so tiles that escape alongside
   the reference (low iteration budgets at depth) got one escape answer per
   tile (hold-z41-c1ae634a). The kernel now tests m_n + dz·(2Z_n + dz) ≥ 0
-  with m_n = |Z_n|² − R² exact from the BigInt orbit (the client departs from
+  with m_n = |Z_n|² − R² exact from the fixed-point orbit (the client departs from
   the prototype here); holdout 35/40, the other 39 views unchanged.
   **Far-from-origin tiles fixed 2026-11-25 (LOG; on `main` switched off
   since 2026-11-26, lane-off verdict held over three valid runs):** a tile
@@ -774,7 +777,8 @@ policy above. Replace these estimates with measurements as items run.
   give the K = 0 output at every distance. The 2^32 work cap is measured
   safe for the split step (`src/gpu-dispatch.mjs`: z47 i100000 at the cap's
   edge, 147 ms alone, < 1 s with 7 devices).
-  Settled on the way: per-tile BigInt orbits cost at most ~0.1–0.2 s a load
+  Settled on the way: per-tile orbits cost at most ~0.1–0.2 s a load as BigInt,
+  and less than half that since they moved to Rust 2027-01-01
   (`src/gpu-orbit.mjs`), so no sharing is needed; and the reference is the
   origin in its own tile, else the tile centre (the longest of five
   candidates was not worth its cost). Both LOG 2026-11-30.

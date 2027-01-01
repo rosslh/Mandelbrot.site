@@ -6,7 +6,6 @@
 
 import type { FunctionThread } from "threads";
 import type { LayerTile } from "./frameLayers";
-import type { SteadyMapping } from "./steadyColors";
 
 // A rectangle in Leaflet tile coordinates. A tile coordinate `v` at `zoom`
 // maps to the complex offset ((v / 2^(zoom - 2)) * (tileSize / 128) - 4)
@@ -53,8 +52,8 @@ export type ColoringOptions = {
   atomDomain: boolean;
   // Histogram-coloring equalization lookup table: a
   // monotone CDF over the palette window, sampled uniformly across [0, 1]
-  // (built client-side from the visible escape-value distribution, see
-  // buildPaletteCdf in TileCache.ts). Riding here means renders and recolors
+  // (built from the visible escape-value distribution, see palette_cdf in
+  // mandelbrot/src/palette_fit.rs). Riding here means renders and recolors
   // share the same table, keeping the two byte-identical and every tile on
   // one viewport-global mapping. Absent means the linear mapping — exactly
   // the behavior this option predates. The fixed-palette modes (distance
@@ -101,11 +100,12 @@ export type CalculateRequest = {
 };
 
 // How one frame of a zoom animation is colored. `steady` replaces the
-// equalization table with the mapping every frame shares (steadyColors.ts),
+// equalization table with the mapping every frame shares, an opaque list of
+// numbers from steady_mapping (mandelbrot/src/steady_colors.rs),
 // blended at `strength` with the linear mapping over the coloring's window.
 export type FrameColoring = {
   coloring: ColoringOptions;
-  steady: { mapping: SteadyMapping; strength: number } | null;
+  steady: { mapping: Float64Array; strength: number } | null;
 };
 
 // Renders one tile of an animation's layers and returns the parts of the
@@ -148,15 +148,17 @@ export type JuliaRequest = {
 };
 
 // A single point in the complex plane, described exactly like a tile render
-// (world origin plus a fractional Leaflet tile coordinate). Mirrors the serde
-// `PointQueryOptions` struct in mandelbrot/src/lib.rs.
-export type PointQueryPayload = {
+// (world origin plus a fractional Leaflet tile coordinate).
+export type PointLocation = {
   originRe: string;
   originIm: string;
   tileX: number;
   tileY: number;
   tileZoom: number;
   zoomOffset: number;
+};
+// Mirrors the serde `PointQueryOptions` struct in mandelbrot/src/lib.rs.
+export type PointQueryPayload = PointLocation & {
   maxIterations: number;
   power: number;
 };

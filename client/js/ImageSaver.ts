@@ -8,7 +8,7 @@ import {
   isFixedPaletteMethod,
   MandelbrotConfig,
 } from "./config";
-import { fittedCdfForRender, fittedRangeForRender } from "./TileCache";
+import { buildPaletteCdf, measureRender } from "./TileCache";
 import { embedTextChunks } from "./pngMetadata";
 import { buildZip, encodeNpyFloat32 } from "./dataExport";
 import {
@@ -180,10 +180,8 @@ class ImageSaver {
     }
 
     // Null when nothing in the export escaped; any window colors that alike.
-    const range = config.paletteAutoFit
-      ? fittedRangeForRender(response, width, height)
-      : null;
-    const window = range ?? {
+    const stats = measureRender(response, width, height);
+    const window = (config.paletteAutoFit && stats?.fitted) || {
       min: config.paletteMinIter,
       max: config.paletteMaxIter,
     };
@@ -193,13 +191,8 @@ class ImageSaver {
         paletteMinIter: window.min,
         paletteMaxIter: window.max,
       },
-      paletteCdf: fittedCdfForRender(
-        response,
-        width,
-        height,
-        window,
-        config.histogramColoring / 100,
-      ),
+      paletteCdf:
+        stats && buildPaletteCdf(stats, window, config.histogramColoring / 100),
     };
   }
 

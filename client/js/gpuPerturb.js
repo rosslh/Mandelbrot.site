@@ -7,12 +7,13 @@
 // tree (20 px rings, then one leaf wave).
 //
 // It follows perturbation.rs's perturbed_escape_iterations_f64: the reference
-// orbit Z_n at the reference (BigInt fixed point here, rounded to f32 hi + lo
-// pairs), dz' = (2Z + dz)dz + dc evaluated in the split form below, z =
-// Z_{n+1} + dz (Z's hi part only), and the same rebase rule (restart at Z_0
-// with dz = z when the orbit runs out or |z| < |dz|). The first step is not
-// counted, so counts match the direct renderer's. Smoothing is done on the
-// CPU in f64.
+// orbit Z_n at the reference (fixed point, rounded to f32 hi + lo pairs), dz'
+// = (2Z + dz)dz + dc evaluated in the split form below, z = Z_{n+1} + dz (Z's
+// hi part only), and the same rebase rule (restart at Z_0 with dz = z when
+// the orbit runs out or |z| < |dz|). The first step is not counted, so counts
+// match the direct renderer's. The CPU's share of the maths (the reference
+// orbit, the pixel deltas and smoothing) is in mandelbrot/src/gpu_tile.rs;
+// only the shader, which cannot be Rust, is here.
 //
 // The output can never match wasm byte for byte, so it is judged against
 // BigInt truth (Ross, 2026-11-17). Which tiles it renders is decided in
@@ -20,7 +21,6 @@
 
 import { MAX_ITERATIONS } from "./gpuSupport.js";
 
-const TILE_SPACE_SCALE = 200 / 128;
 const ESCAPE_RADIUS = 3;
 const MAX_ORBIT_LENGTH = 1 << 20;
 
@@ -63,14 +63,15 @@ const TREE_CACHE_LIMIT = 4;
 // evaluation order: Metal compiles with fast math and would otherwise fold
 // (b + dc) into (a + b) + dc.
 //
-// The escape test is |Z + dz|^2 - R^2 ~= m_n + dz.(2Z_n + dz) >= 0 (Z's hi part
-// in 2Z_n, an error of about 2 Z_lo dz), with m_n = |Z_n|^2 - R^2 taken exact
-// from the BigInt orbit, and it runs before the rebase. On the rounded z it is
-// wrong whenever dz is below ulp(Z) at the escape step (low-iteration deep
-// views, whose whole tile escapes alongside the reference): z then loses dz,
-// and every pixel of the tile gets the same answer (bench/LOG.md 2026-11-20).
-// Where dz outgrows Z (only at a rebase) the margin form cancels large terms,
-// and the rounded z is the more precise test, so the rebase branch uses it.
+// The escape test is |Z + dz|^2 - R^2 ~= m_n + dz.(2Z_n + dz) >= 0 (Z's hi
+// part in 2Z_n, an error of about 2 Z_lo dz), with m_n = |Z_n|^2 - R^2 taken
+// exact from the fixed-point orbit, and it runs before the rebase. On the
+// rounded z it is wrong whenever dz is below ulp(Z) at the escape step
+// (low-iteration deep views, whose whole tile escapes alongside the
+// reference): z then loses dz, and every pixel of the tile gets the same
+// answer (bench/LOG.md 2026-11-20). Where dz outgrows Z (only at a rebase)
+// the margin form cancels large terms, and the rounded z is the more precise
+// test, so the rebase branch uses it.
 const STEP = /* wgsl */ `
     let Z = orbit[n];
     let h = 2.0 * Z.xy;
@@ -242,124 +243,35 @@ function blockTree(width, height) {
   };
 }
 
-// Decimal string -> BigInt fixed point with `bits` fraction bits. Throws on
-// anything that is not a plain decimal (the tile then renders through wasm).
-function toFixed(text, bits) {
-  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(
-    String(text).trim(),
-  );
-  if (!match || (match[2] === "" && (match[3] ?? "") === "")) {
-    throw new Error(`Unparseable origin: ${text}`);
-  }
-  const [, sign, whole, fraction = "", exp = "0"] = match;
-  const digits = BigInt((whole || "0") + fraction);
-  const scale = fraction.length - Number(exp);
-  if (Math.abs(scale) > 10000) throw new Error(`Origin out of range: ${text}`);
-  const value =
-    scale >= 0
-      ? (digits << BigInt(bits)) / 10n ** BigInt(scale)
-      : (digits * 10n ** BigInt(-scale)) << BigInt(bits);
-  return sign === "-" ? -value : value;
-}
-
-// Z_0 = 0, Z_1 = c (fixed point with `bits` fraction bits), ... until |Z|^2 > R^2 or `length` + 1 entries (the
-// prototype's shape, which the gate runs were taken on), as f32
-// (hi.re, hi.im, lo.re, lo.im) quadruples, and the escape margins |Z_n|^2 -
-// R^2 times DELTA_SCALE, exact in fixed point before the f32 rounding.
-function referenceOrbit(cr, ci, bits, length) {
-  const B = BigInt(bits);
-  // Keeps full relative precision. An orbit value near 0 (a deep minibrot)
-  // or a margin near 0 (a tile on the edge between two escape counts) can be
-  // as small as the deltas themselves.
-  const unit = 2 ** -bits;
-  const toNumber = (x) => Number(x) * unit;
-  const values = new Float32Array(4 * (length + 2));
-  const margins = new Float32Array(length + 1);
-  const radius2 = BigInt(ESCAPE_RADIUS * ESCAPE_RADIUS) << B;
-  margins[0] = -(ESCAPE_RADIUS * ESCAPE_RADIUS) * DELTA_SCALE;
-  let count = 1;
-  let zr = cr;
-  let zi = ci;
-  while (count <= length) {
-    const r = toNumber(zr);
-    const im = toNumber(zi);
-    const hr = Math.fround(r);
-    const hi = Math.fround(im);
-    values.set([hr, hi, Math.fround(r - hr), Math.fround(im - hi)], 4 * count);
-    const zr2 = (zr * zr) >> B;
-    const zi2 = (zi * zi) >> B;
-    margins[count] = toNumber(zr2 + zi2 - radius2) * DELTA_SCALE;
-    count++;
-    if (r * r + im * im > ESCAPE_RADIUS * ESCAPE_RADIUS) break;
-    const zri = (zr * zi) >> B;
-    zr = zr2 - zi2 + cr;
-    zi = 2n * zri + ci;
-  }
-  values[4 * count] = 1; // marks the end, see the shader's uploaded()
-  return {
-    values: values.subarray(0, 4 * (count + 1)),
-    margins: margins.subarray(0, count),
-  };
-}
-
-function tileCoordinateOffset(coordinate, tileZoom) {
-  return coordinate * TILE_SPACE_SCALE * 2 ** -(tileZoom - 2) - 4;
-}
-
 // Where the reference orbit sits. referenceBlock 0 puts it at the view
 // origin, which stays put while the user pans and zooms (MandelbrotMap.ts
 // re-centres it only at a Leaflet zoom rebase), so a tile K tiles away keeps
 // only about 24 - log2(K * 200) sub-pixel bits in its f32 deltas. Measured
 // with gpu-check --far on the 2026-11-19 holdout (z33-z60, bench/LOG.md
-// 2026-11-25): one tile away already drops it from 35/40 to 30/40, and
-// exact pixels from 62.8% to 50.5%. referenceBlock B > 0 puts it at the
-// centre of the B x B block of tiles (aligned in tile coordinates at the
-// tile's zoom) that holds the tile, except in the origin's own block, which
-// keeps the origin (referenceTile). With B = 1, a reference per tile, the
-// output at K = 1, 2 and 4 tiles was the same as at K = 0 statistic for
-// statistic (34/40, 62.8% exact; measured at Leaflet zoom 12, where the bench
-// lays tiles out); B = 4 already costs accuracy (56.9% exact at K = 0). The
-// block centre is an exact dyadic offset from the origin, so the reference is
-// exact in fixed point, and the pixel offsets from it are computed in f64 as
-// before. Each new reference costs a BigInt orbit on the worker (about
-// 25-55 ms for 50k iterations on the M1 Pro) before the tile dispatches.
+// 2026-11-25): one tile away already drops it from 35/40 to 30/40, and exact
+// pixels from 62.8% to 50.5%. referenceBlock B > 0 puts it at the centre of
+// the B x B block of tiles (aligned in tile coordinates at the tile's zoom)
+// that holds the tile, except in the origin's own block, which keeps the
+// origin (gpu_reference_tile): that is the user's chosen point, usually on
+// structure with a long orbit, and there it passes the holdout more often
+// than the block centre (71/80 vs 65/80 over two seeds at equal exact-pixel
+// shares). With B = 1, a reference per tile, the output at K = 1, 2 and 4
+// tiles was the same as at K = 0 statistic for statistic (34/40, 62.8% exact;
+// measured at Leaflet zoom 12, where the bench lays tiles out); B = 4 already
+// costs accuracy (56.9% exact at K = 0). The block centre is an exact dyadic
+// offset from the origin, so the reference is exact in fixed point, and the
+// pixel offsets from it are computed in f64 as before. Each new reference
+// costs an orbit on the worker before the tile dispatches.
 export const DEFAULT_REFERENCE_BLOCK = 1;
 
-// The reference's tile coordinates { x, y }, or null for the view origin:
-// the origin itself when the tile's block holds it (the origin is the
-// user's chosen point, usually on structure with a long orbit, and there it
-// passes the holdout more often than the block centre: 71/80 vs 65/80 over
-// two seeds at equal exact-pixel shares, bench/LOG.md 2026-11-25), else the
-// centre of the block holding the tile's centre. The origin sits at tile
-// coordinate 0.64 * 2^tileZoom on both axes (where tileCoordinateOffset is
-// 0), at any zoomOffset.
-function referenceTile(bounds, block) {
-  if (!block) return null;
-  const blockOf = (v) => Math.floor(v / block);
-  const x = blockOf((bounds.xMin + bounds.xMax) / 2);
-  const y = blockOf((bounds.yMin + bounds.yMax) / 2);
-  const origin = blockOf(0.64 * 2 ** bounds.zoom);
-  if (x === origin && y === origin) return null;
-  return { x: (x + 0.5) * block, y: (y + 0.5) * block };
-}
-
-// Tile coordinate (a multiple of 1/2) -> fixed point offset from the origin
-// with `bits` fraction bits: (c * 25 * 2^-(tileZoom + 2) - 4) * 2^-zoomOffset,
-// exact (bits exceeds tileZoom + zoomOffset + 3 at every covered depth).
-function fixedOffset(coordinate, tileZoom, zoomOffset, bits) {
-  const twice = BigInt(Math.round(coordinate * 2));
-  const unitShift = bits - tileZoom - 3 - zoomOffset;
-  const offsetShift = bits - zoomOffset;
-  if (unitShift < 0 || offsetShift < 0) throw new Error("Offset precision");
-  return ((twice * 25n) << BigInt(unitShift)) - (4n << BigInt(offsetShift));
-}
-
-// Creates the kernel's pipelines on an existing device. Resolves to
+// Creates the kernel's pipelines on an existing device. `maths` is the Rust
+// module. Resolves to
 // { renderValues(payload, onProgress) -> { values, minIter, maxIter, tier } }.
 // `breakShader` and `dropJob` are test-only failures: invalid WGSL, and a job
 // ("first", "classify", "middle" or "last") lost from every tile but the first.
 export async function createPerturbKernel(
   device,
+  maths,
   {
     referenceBlock = DEFAULT_REFERENCE_BLOCK,
     breakShader = false,
@@ -511,28 +423,34 @@ export async function createPerturbKernel(
   };
   const orbitFor = async (payload) => {
     const { bounds, zoomOffset } = payload;
-    const effectiveZoom = bounds.zoom + zoomOffset;
-    const bits = Math.ceil((Math.max(0, effectiveZoom) + 64) / 32) * 32;
     const length = Math.min(payload.maxIterations, MAX_ORBIT_LENGTH) + 1;
-    const ref = referenceTile(bounds, referenceBlock);
-    const refX = ref?.x ?? null;
-    const refY = ref?.y ?? null;
+    const tile = maths.gpu_reference_tile(
+      (bounds.xMin + bounds.xMax) / 2,
+      (bounds.yMin + bounds.yMax) / 2,
+      bounds.zoom,
+      referenceBlock,
+    );
     const key =
-      `${payload.originRe}|${payload.originIm}|${bits}|${length}|` +
-      `${refX}|${refY}|${bounds.zoom}|${zoomOffset}`;
+      `${payload.originRe}|${payload.originIm}|${length}|` +
+      `${tile}|${bounds.zoom}|${zoomOffset}`;
     const cached = orbits.get(key);
     if (cached) {
       orbits.delete(key);
       orbits.set(key, cached);
       return cached;
     }
-    let cr = toFixed(payload.originRe, bits);
-    let ci = toFixed(payload.originIm, bits);
-    if (refX !== null) {
-      cr += fixedOffset(refX, bounds.zoom, zoomOffset, bits);
-      ci -= fixedOffset(refY, bounds.zoom, zoomOffset, bits);
-    }
-    const { values, margins } = referenceOrbit(cr, ci, bits, length);
+    const orbit = maths.gpu_reference_orbit(
+      payload.originRe,
+      payload.originIm,
+      tile,
+      bounds.zoom,
+      zoomOffset,
+      length,
+      DELTA_SCALE,
+    );
+    const values = orbit.values();
+    const margins = orbit.margins();
+    orbit.free();
     while (orbits.size >= ORBIT_CACHE_LIMIT) {
       const [oldestKey, oldest] = orbits.entries().next().value;
       orbits.delete(oldestKey);
@@ -567,10 +485,8 @@ export async function createPerturbKernel(
       buffer,
       marginBuffer,
       length: margins.length,
-      // The reference's offset from the origin in unscaled tile space (the
-      // units of tileCoordinateOffset), 0 at the origin.
-      offsetRe: refX === null ? 0 : tileCoordinateOffset(refX, bounds.zoom),
-      offsetIm: refY === null ? 0 : -tileCoordinateOffset(refY, bounds.zoom),
+      // Where the reference is (see gpu_reference_tile).
+      tile,
     };
     orbits.set(key, entry);
     return entry;
@@ -697,22 +613,18 @@ export async function createPerturbKernel(
     }
     tag++;
     const reference = await orbitFor(payload);
-    // PerturbedFrame::new's offsets (linspace semantics), times 2^-zoomOffset.
-    const scale = 2 ** -zoomOffset;
-    const xMin = tileCoordinateOffset(bounds.xMin, bounds.zoom);
-    const xMax = tileCoordinateOffset(bounds.xMax, bounds.zoom);
-    const yMin = -tileCoordinateOffset(bounds.yMin, bounds.zoom);
-    const yMax = -tileCoordinateOffset(bounds.yMax, bounds.zoom);
-    const columnStep = (xMax - xMin) / (width - 1);
-    const rowStep = (yMax - yMin) / (height - 1);
     const dcs = new Float32Array(width + height + 1);
-    for (let x = 0; x < width; x++)
-      dcs[x] =
-        (xMin + columnStep * x - reference.offsetRe) * scale * DELTA_SCALE;
-    for (let y = 0; y < height; y++)
-      dcs[width + y] =
-        (yMin + rowStep * y - reference.offsetIm) * scale * DELTA_SCALE;
-
+    dcs.set(
+      maths.gpu_pixel_deltas(
+        Float64Array.of(bounds.xMin, bounds.xMax, bounds.yMin, bounds.yMax),
+        reference.tile,
+        bounds.zoom,
+        zoomOffset,
+        width,
+        height,
+        DELTA_SCALE,
+      ),
+    );
     dcs[width + height] = tag;
 
     const pixels = width * height;
@@ -760,38 +672,25 @@ export async function createPerturbKernel(
     } finally {
       readback.unmap();
     }
-    const floats = new Float32Array(words.buffer);
-    const values = new Float32Array(pixels);
-    const lnR = Math.log(ESCAPE_RADIUS);
-    let minIter = Infinity;
-    let maxIter = -Infinity;
-    for (let p = 0; p < pixels; p++) {
-      const word = words[3 * p];
-      if (word >>> COUNT_BITS !== tag) {
-        // The lost job may have carried an upload that later tiles would use.
-        reset();
-        throw new Error("GPU job lost");
-      }
-      const iterations = word - tag * 2 ** COUNT_BITS - 1;
-      if (iterations >= maxIterations) {
-        values[p] = Infinity;
-        continue;
-      }
-      if (iterations < minIter) minIter = iterations;
-      if (iterations > maxIter) maxIter = iterations;
-      values[p] = payload.smoothColoring
-        ? iterations -
-          Math.log(
-            Math.log(Math.hypot(floats[3 * p + 1], floats[3 * p + 2])) / lnR,
-          ) /
-            Math.LN2
-        : iterations;
+    const result = maths.gpu_escape_values(
+      words,
+      tag,
+      COUNT_BITS,
+      maxIterations,
+      payload.smoothColoring,
+    );
+    if (!result) {
+      // The lost job may have carried an upload that later tiles would use.
+      reset();
+      throw new Error("GPU job lost");
     }
-    const escaped = maxIter >= 0;
+    const { min_iter: minIter, max_iter: maxIter } = result;
+    const values = result.values();
+    result.free();
     return {
       values,
-      minIter: escaped ? minIter : null,
-      maxIter: escaped ? maxIter : null,
+      minIter: minIter >= 0 ? minIter : null,
+      maxIter: maxIter >= 0 ? maxIter : null,
       tier: TIER,
     };
   };

@@ -154,12 +154,7 @@ class RegionRenderer {
     const request: DistanceEstimateRequest = {
       type: "distanceEstimate",
       payload: {
-        originRe: this.map.origin.re,
-        originIm: this.map.origin.im,
-        tileX: position.x,
-        tileY: position.y,
-        tileZoom: zoom,
-        zoomOffset: this.map.zoomOffset,
+        ...this.map.pointLocation(position, zoom),
         maxIterations: this.map.config.maxIterations,
         power: this.map.config.power,
       },
@@ -187,12 +182,7 @@ class RegionRenderer {
     const request: PeriodRequest = {
       type: "period",
       payload: {
-        originRe: this.map.origin.re,
-        originIm: this.map.origin.im,
-        tileX: position.x,
-        tileY: position.y,
-        tileZoom: zoom,
-        zoomOffset: this.map.zoomOffset,
+        ...this.map.pointLocation(position, zoom),
         maxIterations: this.map.config.maxIterations,
         power: this.map.config.power,
       },
@@ -219,12 +209,7 @@ class RegionRenderer {
     const request: NucleusRequest = {
       type: "minibrotNucleus",
       payload: {
-        originRe: this.map.origin.re,
-        originIm: this.map.origin.im,
-        tileX: position.x,
-        tileY: position.y,
-        tileZoom: zoom,
-        zoomOffset: this.map.zoomOffset,
+        ...this.map.pointLocation(position, zoom),
         maxIterations: this.map.config.maxIterations,
         power: this.map.config.power,
         viewRadius,

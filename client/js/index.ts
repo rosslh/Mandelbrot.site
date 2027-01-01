@@ -127,5 +127,9 @@ window.addEventListener("load", () => {
 
   bootstrapApp().catch((err: unknown) => {
     console.error("App initialization failed:", err);
+    // The page needs the wasm itself, not only its workers.
+    if (looksLikeStaleCacheFailure(err)) {
+      void recoverFromStaleCache();
+    }
   });
 });

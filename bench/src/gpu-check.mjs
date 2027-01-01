@@ -53,6 +53,7 @@ import {
   loadRows,
 } from "./ingest.mjs";
 import { measureDrift } from "./drift.mjs";
+import { loadMathsInPage } from "./maths.mjs";
 import { caseToWasmArgs, payloadArgs, shiftOrigin } from "./normalize.mjs";
 import { describeVerdict, judgeOutput } from "./output-check.mjs";
 import {
@@ -199,11 +200,15 @@ async function main() {
     if (!isHardwareWebGPU(report)) {
       throw new Error("No hardware WebGPU adapter; see node src/gpu-probe.mjs");
     }
+    await loadMathsInPage(session.page);
     await session.page.evaluate(
       async (moduleUrl, laneOptions) => {
         const module = await import(moduleUrl);
         window.gpuModule = module;
-        window.gpuLane = await module.createGpuLane(laneOptions);
+        window.gpuLane = await module.createGpuLane({
+          ...laneOptions,
+          maths: window.maths,
+        });
         const toBase64 = (values) => {
           const bytes = new Uint8Array(
             values.buffer,
@@ -240,7 +245,7 @@ async function main() {
       }
       const request = gpuPayload(payload);
       const covered = await session.page.evaluate(
-        (p) => window.gpuModule.gpuLimit(p) === null,
+        (p) => window.gpuModule.gpuLimit(p, window.maths) === null,
         request,
       );
       if (!covered && !(opts.force && request.power === 2)) {

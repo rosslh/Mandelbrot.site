@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadMathsInPage } from "./maths.mjs";
 import { caseToWasmArgs } from "./normalize.mjs";
 import { startSession } from "./session.mjs";
 import { readAnchor } from "./reference.mjs";
@@ -63,10 +64,11 @@ async function main() {
   const anchor = readAnchor();
   const session = await startSession([opts.variant ?? anchor.variant]);
   try {
+    await loadMathsInPage(session.page);
     const result = await session.page.evaluate(
       async (moduleUrl, args, payload, samples) => {
         const module = await import(moduleUrl);
-        const lane = await module.createGpuLane();
+        const lane = await module.createGpuLane({ maths: window.maths });
         const fromB64 = (s) => {
           const bin = atob(s);
           const bytes = new Uint8Array(bin.length);

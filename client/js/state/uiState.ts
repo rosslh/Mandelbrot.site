@@ -10,6 +10,7 @@ import type { NumberSpec } from "../config";
 const DETAILS_STATE_STORAGE_KEY = "mandelbrot-details-state";
 const PINNED_LOCATIONS_STORAGE_KEY = "mandelbrot-pinned-locations";
 const NAVIGATOR_MODE_STORAGE_KEY = "mandelbrot-julia-panel-mode";
+const SHOW_ORBIT_STORAGE_KEY = "mandelbrot-show-orbit";
 const OPTIMIZE_IMAGE_STORAGE_KEY = "mandelbrot-optimize-image";
 
 // The sidebar's <details> panels and whether each starts open, matching the
@@ -54,6 +55,8 @@ export type UiState = {
   detailsOpen: Signal<Record<string, boolean>>;
   pinnedLocations: Signal<PinnedLocation[]>;
   navigatorMode: Signal<NavigatorMode>;
+  // Whether the navigator's Julia view draws the point's orbit.
+  showOrbit: Signal<boolean>;
   optimizeImage: Signal<boolean>;
   isFullscreen: Signal<boolean>;
   compactPanel: Signal<CompactPanel>;
@@ -138,6 +141,9 @@ export function createUiState(): UiState {
       ? "julia"
       : "minimap",
   );
+  const showOrbit = signal(
+    localStorage.getItem(SHOW_ORBIT_STORAGE_KEY) !== "false",
+  );
   const optimizeImage = signal(
     localStorage.getItem(OPTIMIZE_IMAGE_STORAGE_KEY) === "true",
   );
@@ -157,6 +163,9 @@ export function createUiState(): UiState {
     ),
   );
   effect(() => persist(NAVIGATOR_MODE_STORAGE_KEY, navigatorMode.value));
+  effect(() =>
+    persist(SHOW_ORBIT_STORAGE_KEY, JSON.stringify(showOrbit.value)),
+  );
   effect(() =>
     persist(OPTIMIZE_IMAGE_STORAGE_KEY, JSON.stringify(optimizeImage.value)),
   );
@@ -184,6 +193,7 @@ export function createUiState(): UiState {
     detailsOpen,
     pinnedLocations,
     navigatorMode,
+    showOrbit,
     optimizeImage,
     isFullscreen,
     compactPanel,

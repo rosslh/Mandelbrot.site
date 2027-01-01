@@ -1,6 +1,10 @@
 import { deliverFile } from "./fileDelivery";
 import type MandelbrotMap from "./MandelbrotMap";
-import { fittedCdfForRender, fittedRangeForRender } from "./TileCache";
+import {
+  buildPaletteCdf,
+  measureRender,
+  type TileIterationRange,
+} from "./TileCache";
 import {
   AnimationSpec,
   buildViewRects,
@@ -16,8 +20,8 @@ import {
   type FramePiece,
   type LayerTile,
 } from "./frameLayers";
+import { maths } from "./maths";
 import type { FrameColoring, MandelbrotResponse, TileRect } from "./protocol";
-import { buildSteadyMapping, SteadyMapping } from "./steadyColors";
 import { pickVideoEncoding } from "./videoEncoding";
 
 // Roughly how many frames each palette anchor covers when refitting the
@@ -43,10 +47,6 @@ const ADAPTIVE_SAMPLE_LONG_SIDE = 640;
 // few pixels reach the high counts, the top of the range at 640 is up to 13%
 // off a 1920 render's, against 2% at this size.
 const RANGE_SAMPLE_LONG_SIDE = 1280;
-
-/** A palette's escaped-iteration window; structurally the same as TileCache's
- * internal detected range. */
-type PaletteRange = { min: number; max: number };
 
 export type AnimationProgress = {
   // Which phase the run is in, for the modal's status label.
@@ -236,7 +236,7 @@ class ZoomAnimator {
     // and colors each frame to a window derived from it: the fitted range
     // itself in auto palette mode (what the live view would fit at that
     // depth), or in manual mode the user's window re-expressed as the same
-    // slice of each frame's range (relativeManualRanges). The fixed-palette
+    // slice of each frame's range (relative_palette_ranges). The fixed-palette
     // modes normalize to 0..1 and need no windows. A single-frame animation
     // is the target view itself: auto mode still measures its own fit, while
     // the manual window already applies exactly as configured. Steady colors
@@ -278,7 +278,7 @@ class ZoomAnimator {
     };
 
     const [fittedRanges, steadyMapping] = await Promise.all([
-      measureRanges ? this.buildFrameRanges(rects, rangeFrames, measure) : null,
+      this.buildFrameRanges(rects, rangeFrames, measure),
       steady
         ? this.measureSteadyMapping(
             rects,
@@ -290,16 +290,17 @@ class ZoomAnimator {
           )
         : null,
     ]);
+    // A manual window describes the target view's iteration counts, so each
+    // frame gets the same slice of its own fitted range instead.
     const frameRanges =
-      fittedRanges === null
-        ? null
-        : config.paletteAutoFit && !steady
-          ? fittedRanges
-          : this.relativeManualRanges(
-              fittedRanges,
-              config,
-              spec.kind === "in" ? total - 1 : 0,
-            );
+      config.paletteAutoFit && !steady
+        ? fittedRanges
+        : maths().relative_palette_ranges(
+            fittedRanges,
+            spec.kind === "in" ? total - 1 : 0,
+            config.paletteMinIter,
+            config.paletteMaxIter,
+          );
     this.throwIfCancelled();
 
     const colorings = await this.frameColorings(
@@ -388,10 +389,10 @@ class ZoomAnimator {
    * frame. */
   private async frameColorings(
     rects: TileRect[],
-    frameRanges: (PaletteRange | null)[] | null,
+    frameRanges: Float64Array,
     strength: number,
     config: MandelbrotConfig,
-    steadyMapping: SteadyMapping | null,
+    steadyMapping: Float64Array | null,
     measure: MeasureView,
   ): Promise<FrameColoring[]> {
     const coloring = coloringOptions(config);
@@ -399,7 +400,7 @@ class ZoomAnimator {
     // Shared by the frames without a window of their own, which lets the
     // workers reuse its colors.
     const configured: FrameColoring = { coloring, steady };
-    const overRange = (range: PaletteRange | null): FrameColoring =>
+    const overRange = (range: TileIterationRange | null): FrameColoring =>
       range === null
         ? configured
         : {
@@ -410,7 +411,10 @@ class ZoomAnimator {
             },
             steady,
           };
-    const rangeOf = (index: number) => frameRanges?.[index] ?? null;
+    const rangeOf = (index: number) =>
+      frameRanges.length > 0
+        ? { min: frameRanges[2 * index], max: frameRanges[2 * index + 1] }
+        : null;
 
     if (steady || strength === 0) {
       return rects.map((_, index) => overRange(rangeOf(index)));
@@ -429,7 +433,8 @@ class ZoomAnimator {
       };
       // Null (linear, no table) when the frame has no escaped mass in the
       // window.
-      const cdf = fittedCdfForRender(response, width, height, window, strength);
+      const stats = measureRender(response, width, height);
+      const cdf = stats && buildPaletteCdf(stats, window, strength);
       colorings[index] = cdf
         ? {
             coloring: { ...frame.coloring, paletteCdf: Array.from(cdf) },
@@ -544,7 +549,7 @@ class ZoomAnimator {
     });
   }
 
-  /** Builds the run's shared color mapping (see steadyColors.ts) from the
+  /** Builds the run's shared color mapping (see steady_colors.rs) from the
    * on-screen mapping and small renders of `sampledFrames`. */
   private async measureSteadyMapping(
     rects: TileRect[],
@@ -553,7 +558,7 @@ class ZoomAnimator {
     screenCdf: Float32Array | null,
     strength: number,
     measure: MeasureView,
-  ): Promise<SteadyMapping> {
+  ): Promise<Float64Array> {
     const samples: (Float32Array | null)[] = new Array(
       sampledFrames.length,
     ).fill(null);
@@ -566,9 +571,10 @@ class ZoomAnimator {
       samples[sample] = response.values;
     });
 
-    return buildSteadyMapping(
-      { min: config.paletteMinIter, max: config.paletteMaxIter },
-      screenCdf,
+    return maths().steady_mapping(
+      config.paletteMinIter,
+      config.paletteMaxIter,
+      screenCdf ?? new Float32Array(),
       strength,
       samples.flatMap((values) => (values ? [values] : [])),
     );
@@ -582,80 +588,33 @@ class ZoomAnimator {
    * log-interpolated between them (iteration counts grow geometrically with
    * depth, so the window is smooth in log space). Frames are evenly spaced in
    * log-magnification, so the frame index is a faithful interpolation axis.
-   * Entries are null where no anchor escaped (all-interior); frameColorings then
-   * falls back to the config palette, which is moot for a solid interior. */
+   *
+   * Returned as `[min, max]` pairs, one per frame, or empty when nothing was
+   * measured or no anchor escaped (all-interior); frameColorings then falls back
+   * to the config palette, which is moot for a solid interior. */
   private async buildFrameRanges(
     rects: TileRect[],
     anchorFrames: number[],
     measure: MeasureView,
-  ): Promise<(PaletteRange | null)[]> {
-    const total = rects.length;
-    const anchors = anchorFrames.map((index) => ({
-      index,
-      range: null as PaletteRange | null,
-    }));
+  ): Promise<Float64Array> {
+    const anchors: number[][] = new Array(anchorFrames.length);
     const views = anchorFrames.map((frame) => rects[frame]);
     await this.runConcurrently(deepestFirst(views), async (anchor) => {
       const { response, width, height } = await measure(
         views[anchor],
         RANGE_SAMPLE_LONG_SIDE,
       );
-      // Null when the frame has no escaped pixels.
-      anchors[anchor].range = fittedRangeForRender(response, width, height);
+      // Anchors with no escaped pixels are left out; the rest stand in for them.
+      const range = measureRender(response, width, height)?.fitted;
+      anchors[anchor] = range
+        ? [anchorFrames[anchor], range.min, range.max]
+        : [];
     });
 
-    // Drop anchors with no escaped pixels; interpolate across what remains.
-    const fitted = anchors.filter(
-      (anchor): anchor is { index: number; range: PaletteRange } =>
-        anchor.range !== null,
+    return maths().animation_palette_ranges(
+      Float64Array.from(anchors.flat()),
+      rects.length,
     );
-    const ranges: (PaletteRange | null)[] = new Array(total).fill(null);
-    if (fitted.length === 0) {
-      return ranges;
-    }
-    for (let index = 0; index < total; index++) {
-      ranges[index] = interpolatePaletteRange(fitted, index);
-    }
-    return ranges;
-  }
-
-  /** Re-expresses the user's manual palette window for every frame as the
-   * same slice of that frame's fitted iteration range. The window's absolute
-   * bounds describe the target view's iteration counts; at shallower depths
-   * the escaped values live orders of magnitude lower, so applying the
-   * absolute bounds across the sweep would clamp most frames to one end of
-   * the palette. What travels instead is the window's intent — which slice
-   * of the distribution to color: the bounds become fractions of the target
-   * frame's fitted range, and those fractions are applied to every frame's
-   * (anchor-smoothed) range. At the target frame the fractions reproduce the
-   * user's window exactly, so the animation meets the live view; fractions
-   * outside [0, 1] (a window wider than the fitted range) carry through
-   * linearly. Frames with no fitted range — and every frame, when the target
-   * frame's own range is missing or degenerate — fall back to null, i.e. the
-   * absolute window (frameColorings' fallback). */
-  private relativeManualRanges(
-    fittedRanges: (PaletteRange | null)[],
-    config: MandelbrotConfig,
-    targetIndex: number,
-  ): (PaletteRange | null)[] {
-    const target = fittedRanges[targetIndex];
-    if (!target || target.max <= target.min) {
-      return fittedRanges.map((): PaletteRange | null => null);
-    }
-
-    const span = target.max - target.min;
-    const low = (config.paletteMinIter - target.min) / span;
-    const high = (config.paletteMaxIter - target.min) / span;
-
-    return fittedRanges.map((range) => {
-      if (!range) {
-        return null;
-      }
-      const frameSpan = range.max - range.min;
-      const min = Math.round(range.min + low * frameSpan);
-      const max = Math.round(range.min + high * frameSpan);
-      return { min, max: Math.max(max, min + 1) };
-    });
   }
 
   private buildFilename(extension: string, config: MandelbrotConfig): string {
@@ -741,44 +700,6 @@ function evenlySpacedIndices(total: number, count: number): number[] {
     }
   }
   return indices;
-}
-
-/** The palette range for `index`, log-interpolated between the surrounding
- * anchors (sorted ascending by frame index, at least one). Indices outside the
- * anchored span clamp to the nearest anchor. Interpolating the log of the
- * window matches how iteration counts grow geometrically with depth; the
- * bounds are rounded back to whole iterations with max kept above min. */
-function interpolatePaletteRange(
-  anchors: { index: number; range: PaletteRange }[],
-  index: number,
-): PaletteRange {
-  if (index <= anchors[0].index) {
-    return { ...anchors[0].range };
-  }
-  const last = anchors[anchors.length - 1];
-  if (index >= last.index) {
-    return { ...last.range };
-  }
-
-  let upper = 1;
-  while (anchors[upper].index < index) {
-    upper++;
-  }
-  const lower = anchors[upper - 1];
-  const higher = anchors[upper];
-  const t = (index - lower.index) / (higher.index - lower.index);
-
-  const min = Math.round(logLerp(lower.range.min, higher.range.min, t));
-  const max = Math.round(logLerp(lower.range.max, higher.range.max, t));
-  return { min, max: Math.max(max, min + 1) };
-}
-
-/** Interpolates between two positive-ish iteration counts in log space. Values
- * are floored at 1 before the log so a zero floor stays finite. */
-function logLerp(a: number, b: number, t: number): number {
-  const logA = Math.log(Math.max(a, 1));
-  const logB = Math.log(Math.max(b, 1));
-  return Math.exp(logA + (logB - logA) * t);
 }
 
 export default ZoomAnimator;

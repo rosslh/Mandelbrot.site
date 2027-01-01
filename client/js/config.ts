@@ -6,7 +6,7 @@
 // input component — not a hand-edit of each of those code paths.
 
 import type { ColoringOptions } from "./protocol";
-import { isValidDecimalCoordinate } from "./highPrecision";
+import { isValidDecimalCoordinate } from "./decimalCoordinate";
 
 export type MandelbrotConfig = {
   // Unless a field's comment says otherwise, it is a plain setting: written
@@ -75,7 +75,7 @@ export type MandelbrotConfig = {
   //   escape-value distribution, so each palette color covers roughly equal
   //   visible pixel mass (and color cycles become mass-uniform).
   // Intermediate values interpolate the two (the equalization table is
-  // blended toward the identity client-side; see buildPaletteCdf). Defaults
+  // blended toward the identity; see palette_cdf in Rust). Defaults
   // to 0 — the app's historical linear behavior. The window itself
   // (paletteMinIter/paletteMaxIter) keeps its meaning at every strength:
   // values below the min clamp to the palette start, above the max to the

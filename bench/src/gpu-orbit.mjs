@@ -1,17 +1,17 @@
 // Per-tile reference-orbit cost of the WebGPU perturbation lane (G3 turn-on
 // item 1, bench/LOG.md 2026-11-25). With referenceBlock B > 0 each tile is
 // referenced at its own block centre (the origin's block keeps the origin), so
-// a load pays one BigInt orbit per block on the worker, before that tile
+// a load pays one orbit per block on the worker, before that tile
 // dispatches, where wasm pays one orbit per worker per view. This lays out the
 // visible grid the way run-grid / run-e2e do (Leaflet zoom 12 with a zoom
 // offset, 200 px tiles, centre-first order), builds every tile's reference
-// exactly as client/js/gpuPerturb.js does (its own helpers, imported from the
-// source file untouched), and times each orbit in node.
+// exactly as client/js/gpuPerturb.js does, with the same Rust functions, and
+// times each orbit in node.
 //
 //   node src/gpu-orbit.mjs [--corpus corpus/grid-regression.json]
 //     [--viewport 1600x900] [--block 1] [--repeat 3] [--pool 7] [--filter s]
 //
-// Orbit lengths are deterministic. Times are single-threaded node BigInt and
+// Orbit lengths are deterministic. Times are single-threaded node wasm and
 // rise with machine load, so read them as a bound; take the minimum of
 // --repeat runs per orbit. The per-load cost is reported as the orbit time
 // spread over the pool (sum / pool, the floor if every worker builds an equal
@@ -21,22 +21,15 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
+import { loadMaths } from "./maths.mjs";
 import { caseToWasmArgs } from "./normalize.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const clientSource = readFileSync(
-  join(here, "../../client/js/gpuPerturb.js"),
-  "utf8",
-);
-// The module has no imports, so it loads from a data URL with its private
-// helpers re-exported; the client file itself is not modified.
-const lane = await import(
-  "data:text/javascript," +
-    encodeURIComponent(
-      clientSource +
-        "\nexport { referenceOrbit, referenceTile, fixedOffset, toFixed, MAX_ORBIT_LENGTH };\n",
-    )
-);
+const maths = await loadMaths();
+
+// As in gpuPerturb.js.
+const MAX_ORBIT_LENGTH = 1 << 20;
+const DELTA_SCALE = 2 ** 100;
 
 const LAYOUT_TILE_PX = 200;
 
@@ -94,35 +87,32 @@ function visibleTiles(tileZoom, viewport) {
 
 // gpuPerturb.js orbitFor's reference choice, minus the GPU buffers: the
 // centre of the tile's block, or the view origin in the origin's block.
-function referenceFor(payload, block) {
-  const { bounds, zoomOffset } = payload;
-  const effectiveZoom = bounds.zoom + zoomOffset;
-  const bits = Math.ceil((Math.max(0, effectiveZoom) + 64) / 32) * 32;
-  const length = Math.min(payload.iterations, lane.MAX_ORBIT_LENGTH) + 1;
-  const ref = lane.referenceTile(bounds, block);
-  const cr = lane.toFixed(payload.originRe, bits);
-  const ci = lane.toFixed(payload.originIm, bits);
-  const points = [
-    ref
-      ? {
-          cr: cr + lane.fixedOffset(ref.x, bounds.zoom, zoomOffset, bits),
-          ci: ci - lane.fixedOffset(ref.y, bounds.zoom, zoomOffset, bits),
-        }
-      : { cr, ci },
-  ];
-  return { key: `${ref?.x ?? "o"}|${ref?.y ?? "o"}`, points, bits, length };
+function referenceFor({ bounds, ...payload }, block) {
+  const tile = maths.gpu_reference_tile(
+    (bounds.xMin + bounds.xMax) / 2,
+    (bounds.yMin + bounds.yMax) / 2,
+    bounds.zoom,
+    block,
+  );
+  const length = Math.min(payload.iterations, MAX_ORBIT_LENGTH) + 1;
+  return { ...payload, key: tile.join("|"), tile, zoom: bounds.zoom, length };
 }
 
-// Builds a reference's orbit (orbitFor's referenceOrbit call); returns its
-// length. (A multi-candidate variant was measured 2026-11-30, bench/LOG.md.)
+// Builds a reference's orbit; returns its length. (A multi-candidate variant
+// was measured 2026-11-30, bench/LOG.md.)
 function buildReference(ref) {
-  let best = 0;
-  for (const { cr, ci } of ref.points) {
-    const { margins } = lane.referenceOrbit(cr, ci, ref.bits, ref.length);
-    best = Math.max(best, margins.length);
-    if (margins.length > ref.length) break;
-  }
-  return best;
+  const orbit = maths.gpu_reference_orbit(
+    ref.originRe,
+    ref.originIm,
+    ref.tile,
+    ref.zoom,
+    ref.zoomOffset,
+    ref.length,
+    DELTA_SCALE,
+  );
+  const { length } = orbit.margins();
+  orbit.free();
+  return length;
 }
 
 const opts = parseArgs(process.argv.slice(2));
@@ -191,8 +181,8 @@ for (const benchCase of corpus.cases) {
   );
 }
 
-// Unscaled width of one tile at tileZoom in the complex plane (gpuPerturb.js
-// tileCoordinateOffset: coordinate * (200/128) * 2^-(tileZoom - 2)).
+// Unscaled width of one tile at tileZoom in the complex plane (perturbation.rs
+// tile_coordinate_offset: coordinate * (200/128) * 2^-(tileZoom - 2)).
 function TILE_SPACE_SCALE_FROM_ZOOM(tileZoom) {
   return (200 / 128) * 2 ** -(tileZoom - 2);
 }
