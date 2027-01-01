@@ -154,10 +154,14 @@ export function isFixedPaletteMethod(config: MandelbrotConfig): boolean {
   return config.coloringMethod !== "standard";
 }
 
-// Ceiling on the tile-resolution multiplier: a dpr-3 phone at "4" would
-// otherwise render 2400px tiles (~5.8M pixels each). 8x of the 200px tile
-// size caps the worst case at 1600px tiles.
-const MAX_SUPERSAMPLING_FACTOR = 8;
+// Ceiling on the tile-resolution multiplier when supersampling: 800px tiles,
+// 16 times the pixels of the layout size. It holds wherever the setting was
+// chosen: "4" picked on a dpr-1 screen must not become 8x when the window
+// moves to a dpr-2 one.
+const MAX_SUPERSAMPLING_FACTOR = 4;
+
+// Native may exceed that on a dense or zoomed-in display, up to 1600px tiles.
+const MAX_NATIVE_FACTOR = 8;
 
 // The settings that are fixed multiples of the tile's layout size, whatever
 // the display's density.
@@ -174,22 +178,24 @@ const LAYOUT_FACTORS: ReadonlyMap<string, number> = new Map([
  * devicePixelRatio, matching the screen pixel-for-pixel; the numeric values
  * are multiples of native, so the browser's downscale back to the screen is
  * always a whole number of samples per device pixel — true anti-aliasing
- * with no interpolation artifacts, on fractional ratios too. Anything
- * malformed falls back to "layout". */
+ * with no interpolation artifacts, on fractional ratios too. A multiple that
+ * would exceed MAX_SUPERSAMPLING_FACTOR resolves to the largest that
+ * doesn't, or to native. Anything malformed falls back to "layout". */
 export function supersamplingFactorForSetting(setting: string): number {
   const layoutFactor = LAYOUT_FACTORS.get(setting);
   if (layoutFactor !== undefined) {
     return layoutFactor;
   }
-  const dpr = window.devicePixelRatio || 1;
+  const native = Math.min(window.devicePixelRatio || 1, MAX_NATIVE_FACTOR);
   if (setting === "native") {
-    return Math.min(dpr, MAX_SUPERSAMPLING_FACTOR);
+    return native;
   }
   const multiple = Number(setting);
   if (!Number.isFinite(multiple) || multiple <= 0) {
     return 1;
   }
-  return Math.min(multiple * dpr, MAX_SUPERSAMPLING_FACTOR);
+  const maxMultiple = Math.floor(MAX_SUPERSAMPLING_FACTOR / native);
+  return native * Math.max(1, Math.min(multiple, maxMultiple));
 }
 
 /** The tile-resolution multiplier for the config's supersampling setting. */

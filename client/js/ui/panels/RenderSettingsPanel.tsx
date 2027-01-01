@@ -18,11 +18,6 @@ import { useApp } from "../AppContext";
 import { SettingCheckbox, SettingNumberInput, SettingSelect } from "../inputs";
 import { HelpLabel, Panel, ResetButton } from "./Panel";
 
-// Ceiling on the supersampling rungs offered in the sidebar, as a multiple
-// of the tile's layout size (the engine's own cap is higher; this is a cost
-// choice, keeping the deepest offered rung at 800px tiles).
-const MAX_SUPERSAMPLING_OPTION_FACTOR = 4;
-
 // The full set of supersampling rungs; visibility, order and labels are
 // derived per devicePixelRatio below.
 const SUPERSAMPLING_VALUES = [
@@ -34,16 +29,18 @@ const SUPERSAMPLING_VALUES = [
   "4",
 ];
 
+type ResolutionOption = { value: string; label: string };
+type ResolutionGroup = { label: string; options: ResolutionOption[] };
+
 /** Presents the supersampling options as resolved multiples of the tile's
- * layout size, tagging the one that matches the display pixel-for-pixel as
- * native. Rungs above native are multiples of it (so downscales stay a whole
- * number of samples per device pixel); those up to 1× are fixed. Only the
- * labels, order and visibility are derived here: rungs costlier than
- * MAX_SUPERSAMPLING_OPTION_FACTOR are withheld (except native and the
- * selected rung), as are those duplicating another. */
-function supersamplingOptions(
-  selected: string,
-): { value: string; label: string }[] {
+ * layout size, grouped by how they compare to the display's resolution and
+ * tagging the one that matches it pixel-for-pixel as native (the closed
+ * select doesn't show the group). Empty groups are dropped. Rungs above
+ * native are multiples of it (so downscales stay a whole number of samples
+ * per device pixel); those up to 1× are fixed. Only the labels, grouping,
+ * order and visibility are derived here: rungs duplicating another (as
+ * capped multiples do) are withheld. */
+function resolutionGroups(selected: string): ResolutionGroup[] {
   const nativeFactor = supersamplingFactorForSetting("native");
   const shown: { value: string; factor: number }[] = [];
   // The selected rung goes first, so rungs that resolve to the same factor
@@ -51,26 +48,41 @@ function supersamplingOptions(
   for (const value of new Set([selected, ...SUPERSAMPLING_VALUES])) {
     const factor = supersamplingFactorForSetting(value);
     const isDuplicate = shown.some((entry) => entry.factor === factor);
-    const withinCap =
-      value === "native" || factor <= MAX_SUPERSAMPLING_OPTION_FACTOR;
-    if (value === selected || (withinCap && !isDuplicate)) {
+    if (!isDuplicate) {
       shown.push({ value, factor });
     }
   }
   // Where the layout size falls among the native multiples depends on the ratio.
   shown.sort((a, b) => a.factor - b.factor);
-  const hasNativeRow = shown.some((entry) => entry.value === "native");
-  return shown.map(({ value, factor }) => {
-    const isNative =
-      value === "native" || (!hasNativeRow && factor === nativeFactor);
-    const multiplier = Math.round(factor * 100) / 100;
-    return { value, label: `${multiplier}×${isNative ? " (native)" : ""}` };
-  });
+  const optionsWhere = (
+    matches: (factor: number) => boolean,
+    suffix = "",
+  ): ResolutionOption[] =>
+    shown
+      .filter(({ factor }) => matches(factor))
+      .map(({ value, factor }) => ({
+        value,
+        label: `${Math.round(factor * 100) / 100}×${suffix}`,
+      }));
+  return [
+    {
+      label: "Below native (faster)",
+      options: optionsWhere((factor) => factor < nativeFactor),
+    },
+    {
+      label: "Native",
+      options: optionsWhere((factor) => factor === nativeFactor, " (native)"),
+    },
+    {
+      label: "Supersampled (smoother)",
+      options: optionsWhere((factor) => factor > nativeFactor),
+    },
+  ].filter(({ options }) => options.length > 0);
 }
 
-/** The supersampling select, re-derived whenever the devicePixelRatio
- * changes (browser zoom, monitor moves). */
-function SupersamplingSelect(): JSX.Element {
+/** The resolution select (the supersampling setting), re-derived whenever
+ * the devicePixelRatio changes (browser zoom, monitor moves). */
+function ResolutionSelect(): JSX.Element {
   const { map } = useApp();
   const spec = settingSpec<SelectSpec>("supersampling");
   const [, setDprVersion] = useState(0);
@@ -111,10 +123,14 @@ function SupersamplingSelect(): JSX.Element {
         commitSelectSetting(map, spec, event.currentTarget.value)
       }
     >
-      {supersamplingOptions(selected).map(({ value, label }) => (
-        <option key={value} value={value}>
-          {label}
-        </option>
+      {resolutionGroups(selected).map(({ label: groupLabel, options }) => (
+        <optgroup key={groupLabel} label={groupLabel}>
+          {options.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </optgroup>
       ))}
     </select>
   );
@@ -231,11 +247,11 @@ export function RenderSettingsPanel(): JSX.Element {
       <div class="input-wrapper">
         <HelpLabel
           for="supersampling"
-          help="Tile render resolution, as a multiple of the tile's on-screen size. 1× renders at exactly that size; lower options render faster but look blurrier; the option marked native matches the display pixel-for-pixel; higher options render beyond native resolution and downscale, anti-aliasing the image at a cost that grows with the square of the factor."
+          help="Tile render resolution, as a multiple of the tile's on-screen size. 1× renders at exactly that size; lower options render faster but look blurrier; the option marked native matches the display pixel-for-pixel; supersampled options render beyond native resolution and downscale, anti-aliasing the image at a cost that grows with the square of the factor."
         >
-          Supersampling
+          Resolution
         </HelpLabel>
-        <SupersamplingSelect />
+        <ResolutionSelect />
       </div>
       <RendererSetting />
       {showTierOverlayControl && (

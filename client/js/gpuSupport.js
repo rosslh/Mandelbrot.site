@@ -40,7 +40,7 @@ export function gpuLimit(payload) {
     return "needs standard coloring";
   }
   if (Math.max(payload.imageWidth, payload.imageHeight) > MAX_TILE_SIZE) {
-    return "needs 1× supersampling or lower";
+    return "needs 1× resolution or lower";
   }
   if (payload.maxIterations > MAX_ITERATIONS) return "over 100,000 iterations";
   if (pixelSpacing(payload) < MIN_GPU_PIXEL_SPACING) return "too deep";
