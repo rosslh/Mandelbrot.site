@@ -39,9 +39,10 @@ export type MandelbrotConfig = {
   // browser for anti-aliasing). See supersamplingFactor for how the values
   // resolve.
   supersampling: string;
-  // Whether tiles rendered below native resolution are blended when the
-  // browser scales them up, rather than shown as blocks of solid color. It
-  // has no effect at native and above (see isUpscaled).
+  // Whether tiles are blended when the browser scales them up, rather than
+  // shown as blocks of solid color: always below native resolution, and only
+  // during zooms at native. Supersampled tiles are always blended (see
+  // isSupersampled).
   smoothUpscaling: boolean;
   // Who draws the tiles: "cpu", "gpu" (every tile it can draw) or "auto" (the
   // GPU only where it is much faster, at deep zooms). See
@@ -203,11 +204,11 @@ export function supersamplingFactorForSetting(setting: string): number {
   return native * Math.max(1, Math.min(multiple, maxMultiple));
 }
 
-/** Whether a supersampling setting value renders below the display's native
- * resolution, leaving the browser to scale the tiles up. */
-export function isUpscaled(setting: string): boolean {
+/** Whether a supersampling setting value renders above the display's native
+ * resolution, leaving the browser to scale the tiles down. */
+export function isSupersampled(setting: string): boolean {
   return (
-    supersamplingFactorForSetting(setting) <
+    supersamplingFactorForSetting(setting) >
     supersamplingFactorForSetting("native")
   );
 }

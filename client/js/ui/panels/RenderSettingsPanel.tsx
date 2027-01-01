@@ -3,7 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import {
   CheckboxSpec,
   NumberSpec,
-  isUpscaled,
+  isSupersampled,
   SelectSpec,
   supersamplingFactorForSetting,
 } from "../../config";
@@ -113,13 +113,13 @@ function ResolutionSelect(): JSX.Element {
   );
 }
 
-/** The smooth upscaling checkbox, shown only when the chosen resolution is
- * below native, since otherwise nothing is scaled up. */
+/** The smooth upscaling checkbox, hidden for supersampled resolutions,
+ * which are always blended. */
 function UpscalingSetting(): JSX.Element | null {
   const { map } = useApp();
   void displayDensity().value;
 
-  if (!isUpscaled(map.store.signals.supersampling.value)) {
+  if (isSupersampled(map.store.signals.supersampling.value)) {
     return null;
   }
 
@@ -128,7 +128,7 @@ function UpscalingSetting(): JSX.Element | null {
       <SettingCheckbox spec={settingSpec<CheckboxSpec>("smoothUpscaling")} />
       <HelpLabel
         for="smoothUpscaling"
-        help="Blend between pixels when the image is rendered below native resolution. When off, each pixel is a solid block."
+        help="Blend between pixels when the image is scaled up: while zooming, and all the time below native resolution. When off, each pixel is a solid block."
       >
         Smooth upscaling
       </HelpLabel>

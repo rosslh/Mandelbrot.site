@@ -14,7 +14,7 @@ import {
   coloringOptions,
   homeView,
   isFixedPaletteMethod,
-  isUpscaled,
+  isSupersampled,
   MandelbrotConfig,
 } from "./config";
 import { ConfigStore } from "./state/configStore";
@@ -222,8 +222,8 @@ class MandelbrotMap extends L.Map {
   }
 
   /** Keeps the map's "hard-pixels" class, which stops the browser blending
-   * the tiles it scales up, in step with the settings and the display. At
-   * native and above it stays off: unblended downscaling would throw away
+   * the tiles it scales up, in step with the settings and the display. It
+   * stays off for supersampled tiles: unblended downscaling would throw away
    * the extra samples that anti-alias the picture. */
   private applyUpscalingStyle() {
     const { smoothUpscaling, supersampling } = this.store.signals;
@@ -231,7 +231,7 @@ class MandelbrotMap extends L.Map {
       void displayDensity().value;
       this.getContainer().classList.toggle(
         "hard-pixels",
-        !smoothUpscaling.value && isUpscaled(supersampling.value),
+        !smoothUpscaling.value && !isSupersampled(supersampling.value),
       );
     });
   }

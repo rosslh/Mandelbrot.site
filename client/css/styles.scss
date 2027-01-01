@@ -37,7 +37,7 @@ html.fractal-root {
   }
 }
 
-// Tiles below native resolution, with smooth upscaling off
+// Tiles at or below native resolution, with smooth upscaling off
 // (MandelbrotMap.applyUpscalingStyle).
 .hard-pixels .leaflet-tile {
   image-rendering: pixelated;
