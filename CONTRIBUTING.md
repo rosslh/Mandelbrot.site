@@ -77,7 +77,7 @@ Important paths:
 
 ### Performance Changes
 
-Changes that could affect rendering speed (the Rust code, build flags, or the worker pipeline) should be measured with the benchmark harness in [`bench`](bench) rather than eyeballed. The harness compares a candidate build against a pinned baseline across a corpus of real and synthetic views and verifies that output stays pixel-identical. Results, positive or negative, are recorded in [`bench/LOG.md`](bench/LOG.md) so settled questions are not re-run.
+Changes that could affect rendering speed (the Rust code, build flags, or the worker pipeline) should be measured with the benchmark harness in [`bench`](bench) rather than eyeballed. The harness compares a candidate build against a pinned baseline across a corpus of real and synthetic views and verifies that nobody could see a difference in the output. Results, positive or negative, are recorded in [`bench/LOG.md`](bench/LOG.md) so settled questions are not re-run.
 
 ### Opening a Pull Request
 

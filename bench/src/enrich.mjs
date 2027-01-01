@@ -21,7 +21,7 @@
 //       Drift detector: re-probes every corpus row with <variant> and
 //       compares against the blessed stats.valuesHash. Exits 1 on drift.
 //       Re-bless flow for INTENTIONAL output changes: verify the diff is
-//       understood (pixel-check + cargo insta), then re-run with --bless to
+//       fine (pixel-check passes) and accept the cargo insta snapshots, then re-run with --bless to
 //       rewrite the stats blocks from this variant, and say why in LOG.md.
 //
 // If no --artifact is given a `probe` artifact is built (production flags)

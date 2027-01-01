@@ -10,18 +10,12 @@
 // Usage:
 //   node src/validate.mjs --variants a,b [--events ../events_rows.csv]
 //     [--per-tier 40] [--seed S] [--samples 3] [--warmup 1]
-//     [--budget-ms 8000] [--tile-size 100] [--pixel-check] [--out ...]
+//     [--budget-ms 8000] [--tile-size 100] [--pixel-check [--exact]] [--out ...]
 //
-// --pixel-check renders each holdout view once per variant and byte-compares
-// the output instead of timing; run it whenever the change under test has
-// any accepted pixel diff (artifact classes can hide on view shapes the
-// fixed corpus lacks). With --tolerance it instead compares the CANDIDATE
-// (second variant) against the pinned output anchor (bench/anchor.json)
-// under the committed budgets - the anchor is a pinned build, so fresh
-// holdout views get their reference values generated on demand and drift
-// stays bounded on views the fixed corpus has never seen. --statistical is
-// the same anchor-relative flow judged by the statistical-equivalence
-// budgets instead (rounding-class changes only; see src/tolerance.mjs).
+// --pixel-check judges the candidate's output on the holdout views instead of
+// timing it, as pixel-check.mjs does on the corpus: a difference fails only if
+// someone could see it, or with --exact, if it exists. Run it for any change
+// that alters output: artifacts can hide on view shapes the corpus lacks.
 // Holdout tiles render at --tile-size (default 100):
 // per-pixel cost is size-invariant, so relative deltas are preserved while
 // heavyweight real views stay inside the budget. Holdout results are
@@ -35,16 +29,9 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { candidateKeyFor, extractCandidates, fnv1a, loadRows } from "./ingest.mjs";
 import { caseToWasmArgs, PATHWAYS } from "./normalize.mjs";
+import { checkOutput } from "./output-check.mjs";
 import { readVariantMeta, startSession } from "./session.mjs";
 import { median, mad, geomean, isSignificant } from "./stats.mjs";
-import {
-  diffValues,
-  diffValuesStatistical,
-  formatStatisticalResult,
-  formatToleranceResult,
-  readAnchorConfig,
-} from "./tolerance.mjs";
-
 const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 function parseArgs(argv) {
@@ -59,8 +46,7 @@ function parseArgs(argv) {
     budgetMs: 8000,
     tileSize: 100,
     pixelCheck: false,
-    tolerance: false,
-    statistical: false,
+    exact: false,
     out: null,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -75,15 +61,14 @@ function parseArgs(argv) {
     else if (arg === "--budget-ms") opts.budgetMs = Number(argv[++i]);
     else if (arg === "--tile-size") opts.tileSize = Number(argv[++i]);
     else if (arg === "--pixel-check") opts.pixelCheck = true;
-    else if (arg === "--tolerance") opts.tolerance = true;
-    else if (arg === "--statistical") opts.statistical = true;
+    else if (arg === "--exact") opts.exact = true;
     else if (arg === "--out") opts.out = resolve(argv[++i]);
     else throw new Error(`Unexpected argument: ${arg}`);
   }
   if (!opts.variants || opts.variants.length !== 2) {
     throw new Error(
       "Usage: node src/validate.mjs --variants a,b [--events <csv>] [--per-tier N] " +
-        "[--seed S] [--samples N] [--budget-ms N] [--tile-size N] [--pixel-check]",
+        "[--seed S] [--samples N] [--budget-ms N] [--tile-size N] [--pixel-check [--exact]]",
     );
   }
   // Fresh seed per experiment by default: derived from the date, so a rerun
@@ -155,100 +140,6 @@ function formatDelta(ratio) {
   return `${percent >= 0 ? "+" : ""}${percent.toFixed(1)}%`;
 }
 
-async function runPixelCheck(session, opts, cases, defaults) {
-  const differing = [];
-  for (const benchCase of cases) {
-    const [, args] = caseToWasmArgs(benchCase, defaults);
-    const [tileA, tileB] = await Promise.all(
-      [0, 1].map((index) =>
-        session.page
-          .evaluate(
-            (variantIndex, wasmArgs) => window.getTile(variantIndex, wasmArgs),
-            index,
-            args,
-          )
-          .then((base64) => Buffer.from(base64, "base64")),
-      ),
-    );
-    if (tileA.equals(tileB)) {
-      console.log(`${benchCase.id}: identical`);
-    } else {
-      let pixelsDiff = 0;
-      for (let i = 0; i < Math.min(tileA.length, tileB.length); i += 4) {
-        for (let channel = 0; channel < 4; channel++) {
-          if (tileA[i + channel] !== tileB[i + channel]) {
-            pixelsDiff++;
-            break;
-          }
-        }
-      }
-      console.log(
-        `${benchCase.id}: DIFFERS - ${pixelsDiff}/${tileA.length / 4} pixels ` +
-          `(z${benchCase.zoom} i${benchCase.iterations} e${benchCase.overrides?.exponent ?? 2})`,
-      );
-      differing.push(benchCase.id);
-    }
-  }
-  if (differing.length > 0) {
-    console.log(
-      `\n${differing.length}/${cases.length} holdout views differ between ` +
-        `${opts.variants[0]} and ${opts.variants[1]}: ${differing.join(", ")}`,
-    );
-    process.exit(1);
-  }
-  console.log(`\nAll ${cases.length} holdout views byte-identical.`);
-}
-
-// Anchor-relative gate on the holdout sample: the candidate's values vs
-// references generated on demand by the pinned anchor build, judged by the
-// strict tolerance budgets or (--statistical) the statistical-equivalence
-// budgets.
-async function runToleranceHoldout(session, opts, cases, defaults, anchor) {
-  const failing = [];
-  for (const benchCase of cases) {
-    const [payload, args] = caseToWasmArgs(benchCase, defaults);
-    const [valuesAnchor, valuesCandidate] = await Promise.all(
-      [0, 1].map((index) =>
-        session.page
-          .evaluate(
-            (variantIndex, wasmArgs) => window.getValues(variantIndex, wasmArgs),
-            index,
-            args,
-          )
-          .then((base64) => Buffer.from(base64, "base64")),
-      ),
-    );
-    const stats = opts.statistical
-      ? diffValuesStatistical(
-          valuesAnchor,
-          valuesCandidate,
-          payload.imageWidth,
-          anchor.statisticalBudgets,
-        )
-      : diffValues(valuesAnchor, valuesCandidate, payload.imageWidth, anchor.budgets);
-    console.log(
-      opts.statistical
-        ? formatStatisticalResult(benchCase.id, stats)
-        : formatToleranceResult(benchCase.id, stats),
-    );
-    if (!stats.pass) failing.push(benchCase.id);
-  }
-  const gateName = opts.statistical ? "statistical-equivalence" : "tolerance";
-  if (failing.length > 0) {
-    console.log(
-      `\n${failing.length}/${cases.length} holdout views exceed the anchor ` +
-        `${gateName} budget: ${failing.join(", ")}\n` +
-        `This is an escalation, not an acceptance path: either the change is ` +
-        `wrong, or it needs an explicit re-anchor decision (LOG.md entry + ` +
-        `re-pin bench/anchor.json).`,
-    );
-    process.exit(1);
-  }
-  console.log(
-    `\nAll ${cases.length} holdout views within the anchor ${gateName} budget.`,
-  );
-}
-
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const [baseline, candidate] = opts.variants;
@@ -256,37 +147,8 @@ async function main() {
     opts.variants.map((name) => [name, readVariantMeta(name)]),
   );
 
-  if (opts.tolerance && opts.statistical) {
-    throw new Error("--tolerance and --statistical are mutually exclusive");
-  }
-  if ((opts.tolerance || opts.statistical) && !opts.pixelCheck) {
-    throw new Error("--tolerance/--statistical require --pixel-check");
-  }
-  let anchor = null;
-  if (opts.tolerance || opts.statistical) {
-    anchor = readAnchorConfig();
-    const anchorMeta = readVariantMeta(anchor.variant);
-    if (!anchorMeta.gitSha.startsWith(anchor.gitSha)) {
-      throw new Error(
-        `Anchor artifact "${anchor.variant}" was built from ${anchorMeta.gitSha}, ` +
-          `but anchor.json pins ${anchor.gitSha}; rebuild it: ` +
-          `node src/build.mjs ${anchor.variant} --ref ${anchor.gitSha}`,
-      );
-    }
-    if (opts.statistical && !anchor.statisticalBudgets) {
-      throw new Error("anchor.json has no statisticalBudgets");
-    }
-    console.log(
-      opts.statistical
-        ? `Statistical-equivalence gate: ${candidate} vs anchor ` +
-            `@${anchor.gitSha.slice(0, 7)} (budgets in anchor.json ` +
-            `statisticalBudgets; semantics in src/tolerance.mjs)`
-        : `Tolerance gate: ${candidate} vs anchor @${anchor.gitSha.slice(0, 7)} ` +
-            `(budgets: |Δ| ≤ ${anchor.budgets.maxAbsDelta}, ` +
-            `diff ≤ ${anchor.budgets.maxDiffFraction * 100}%, ` +
-            `blob ≤ ${anchor.budgets.maxBlobPx} px, flips ≤ ${anchor.budgets.maxFlips})`,
-    );
-  }
+  if (opts.exact && !opts.pixelCheck)
+    throw new Error("--exact requires --pixel-check");
 
   const corpus = JSON.parse(readFileSync(opts.corpus, "utf8"));
   const rows = loadRows(opts.events);
@@ -306,20 +168,21 @@ async function main() {
       ` (${rows.length} rows, ${skipped} skipped, corpus views excluded)`,
   );
 
-  const session = await startSession(
-    anchor ? [anchor.variant, candidate] : opts.variants,
-  );
+  if (opts.pixelCheck) {
+    const failing = await checkOutput({
+      baseline,
+      candidate,
+      cases,
+      defaults: corpus.defaults,
+      exact: opts.exact,
+    });
+    if (failing.length > 0) process.exit(1);
+    return;
+  }
+
+  const session = await startSession(opts.variants);
   const results = [];
   try {
-    if (opts.pixelCheck) {
-      if (anchor) {
-        await runToleranceHoldout(session, opts, cases, corpus.defaults, anchor);
-      } else {
-        await runPixelCheck(session, opts, cases, corpus.defaults);
-      }
-      return;
-    }
-
     for (const benchCase of cases) {
       const [, args] = caseToWasmArgs(benchCase, corpus.defaults);
       const perVariant = new Map(

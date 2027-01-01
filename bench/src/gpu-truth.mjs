@@ -1,5 +1,5 @@
 // Ground-truth arbiter for a GPU-vs-anchor disagreement (LOG 2026-11-15).
-// When the statistical tier flags a one-directional shift between a GPU
+// When gpu-check notes a one-directional shift between a GPU
 // kernel and the pinned anchor, either side can be the biased one: the
 // anchor is f64 direct, whose sub-pixel precision runs out with depth
 // (53 - log2(1/spacing) bits). This renders one corpus or ad-hoc case with
@@ -15,7 +15,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { caseToWasmArgs } from "./normalize.mjs";
 import { startSession } from "./session.mjs";
-import { readAnchorConfig } from "./tolerance.mjs";
+import { readAnchor } from "./reference.mjs";
 
 const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -60,7 +60,7 @@ async function main() {
   }
   if (!benchCase) throw new Error("case not found");
   const [payload, args] = caseToWasmArgs(benchCase, corpus.defaults);
-  const anchor = readAnchorConfig();
+  const anchor = readAnchor();
   const session = await startSession([opts.variant ?? anchor.variant]);
   try {
     const result = await session.page.evaluate(

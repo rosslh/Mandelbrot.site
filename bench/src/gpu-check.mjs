@@ -1,15 +1,14 @@
-// GPU-lane correctness gate (backlog G1): renders corpus cases through the
-// WebGPU lane's kernel (client/js/gpu.js, loaded straight into the bench
-// page) and judges the escape values against the pinned output ANCHOR with
-// the statistical-equivalence tier (src/tolerance.mjs, anchor.json
-// statisticalBudgets), exactly as `pixel-check --statistical` judges a wasm
-// variant. Also runs a GPU A/A check: two renders of each case must be
-// byte-identical on this machine, or the gate cannot tell a kernel change
-// from GPU nondeterminism.
+// Output check for the GPU renderer's kernel: does any tile it draws look
+// different from the reference? Loads the kernel (client/js/gpu.js) straight
+// into the bench page, renders corpus cases with it, and judges them like
+// pixel-check judges a wasm build (perceptual.mjs, reference.mjs). Also an A/A
+// check: two renders of a case must be byte-identical on this machine, or the
+// check cannot tell a kernel change from GPU nondeterminism.
 //
 //   node src/gpu-check.mjs [--corpus corpus/corpus.json] [--filter <s>]
 //     [--force] [--json <out.json>] [--holdout N [--seed S]]
 //     [--module <url>] [--lane-options <json>] [--min-zoom Z] [--max-zoom Z]
+//     [--reference auto|anchor|truth] [--variant baseline] [--far K]
 //
 // By default only cases the lane covers (gpuLimit) are judged; the rest are
 // listed as skipped. --force renders every exponent-2 case regardless of the
@@ -17,40 +16,23 @@
 // outside coverage are judged and counted but never fail the run, unless the
 // GPU throws or renders them differently twice.
 //
-// --variant <name> also judges a wasm build (src/build.mjs) against truth,
-// beside the anchor: the CPU renderer as it ships today. --colors reports how
-// many pixels would look different from truth on the site (src/visible.mjs),
-// for the GPU, the anchor and the variant. Both need --reference truth (or a
-// view `auto` judges by truth) and change no verdict. The per-tile times
-// recorded in --json are single tiles on an unmanaged machine: rough.
+// --variant names the wasm build (src/build.mjs) that colors the pictures. It
+// is judged beside the GPU, which shows whether a view is hard for the CPU
+// too, and never fails the run. Build it from the current code. The per-tile
+// times recorded in --json are single tiles on an unmanaged machine: rough.
 //
 // --holdout N replaces the corpus with a fresh sample of N real views from
-// the events export (events_rows.csv at the repo root) that the lane covers
-// and the corpus does not contain: the anti-overfitting gate for the lane's
-// cutoff. The seed defaults to today's date, like validate.mjs.
-// --min-zoom/--max-zoom bound the holdout's zoom range (default 0..31), and
-// the corpus's when given without --holdout.
+// the events export (events_rows.csv at the repo root) that the corpus does
+// not contain: the anti-overfitting gate for the lane's cutoff. The seed
+// defaults to today's date, like validate.mjs. --min-zoom/--max-zoom bound the
+// holdout's zoom range (default 0..31), and the corpus's when given without
+// --holdout.
 //
 // --module swaps the lane module for another with the same interface
 // (createGpuLane, gpuLimit), served from the repo root: a bench-only
-// prototype kernel such as /bench/page/gpu-perturb.js (G3) is gated the
-// same way the shipped lane is. --lane-options passes a JSON object to the
-// module's createGpuLane (e.g. '{"mariani":[20],"leafPeriodicity":0}').
-//
-// --reference anchor|truth|auto picks what GPU output is judged against
-// (Ross, 2026-11-17; LOG directives 2026-11-17 and 2026-11-18). `anchor`
-// (default) is the statistical tier vs the pinned anchor. `truth` is the
-// truth tier: BigInt truth (src/truth.mjs) for every pixel of the tile, and
-// the same statistical tier and budgets with truth as the reference, plus
-// truth.json's extraBudgets when set, ignoring differences up to its
-// invisibleDelta, which nobody can see. --samples N judges a uniform sample
-// of N pixels instead (escapers and interior alike), on the tier's
-// non-spatial axes only (flip and sign balance, central-quantile drift);
-// that mode is weaker and for exploration, not for gate runs. The anchor's
-// own error against the same truth is printed beside the GPU's, which is
-// how the crossover was measured. `auto` uses the anchor tier at pixel
-// spacing above 2^crossoverSpacingLog2 (truth.json) and the truth tier at or
-// below it.
+// prototype kernel such as /bench/page/gpu-perturb.js is checked the same way
+// the shipped lane is. --lane-options passes a JSON object to the module's
+// createGpuLane (e.g. '{"mariani":[20],"leafPeriodicity":0}').
 //
 // --far K moves each case's view origin K tiles left and up of the tile
 // while the tile renders the same region (normalize.mjs shiftOrigin; exact,
@@ -70,21 +52,16 @@ import {
   fnv1a,
   loadRows,
 } from "./ingest.mjs";
-import { compareColors } from "./colors.mjs";
+import { measureDrift } from "./drift.mjs";
 import { caseToWasmArgs, payloadArgs, shiftOrigin } from "./normalize.mjs";
-import { readVariantMeta, startSession } from "./session.mjs";
+import { describeVerdict, judgeOutput } from "./output-check.mjs";
 import {
-  compareToTruth,
-  formatTruthStats,
-  ignoreInvisible,
-  judgeTruth,
-  sampleTruth,
-} from "./truth.mjs";
-import {
-  diffValuesStatistical,
-  formatStatisticalResult,
-  readAnchorConfig,
-} from "./tolerance.mjs";
+  decodeFloats,
+  readAnchor,
+  REFERENCES,
+  spacingLog2,
+} from "./reference.mjs";
+import { startSession } from "./session.mjs";
 
 const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -100,11 +77,9 @@ function parseArgs(argv) {
     laneOptions: {},
     minZoom: 0,
     maxZoom: 31,
-    reference: "anchor",
-    samples: Infinity,
+    reference: "auto",
     far: 0,
-    variant: null,
-    colors: false,
+    variant: "baseline",
   };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -124,77 +99,15 @@ function parseArgs(argv) {
       opts.maxZoomSet = true;
     } else if (arg === "--reference") opts.reference = argv[++i];
     else if (arg === "--variant") opts.variant = argv[++i];
-    else if (arg === "--colors") opts.colors = true;
     else if (arg === "--far") {
       opts.far = Number(argv[++i]);
       if (!Number.isInteger(opts.far) || opts.far < 0)
         throw new Error("--far must be a non-negative integer");
-    } else if (arg === "--samples") {
-      const v = argv[++i];
-      opts.samples = v === "all" ? Infinity : Number(v);
-      if (
-        !(
-          opts.samples === Infinity ||
-          (Number.isInteger(opts.samples) && opts.samples > 0)
-        )
-      )
-        throw new Error(
-          `--samples must be a positive integer or all, got ${v}`,
-        );
     } else throw new Error(`Unexpected argument: ${arg}`);
   }
-  if (!["anchor", "truth", "auto"].includes(opts.reference))
-    throw new Error(`--reference must be anchor, truth or auto`);
+  if (!REFERENCES.includes(opts.reference))
+    throw new Error(`--reference must be one of ${REFERENCES.join(", ")}`);
   return opts;
-}
-
-function readTruthConfig() {
-  return JSON.parse(readFileSync(join(benchDir, "truth.json"), "utf8"));
-}
-
-// log2 of a tile's pixel spacing in the complex plane (200/128 * 4 / 2^z
-// per tile width, as normalize.mjs lays tiles out).
-function spacingLog2(payload) {
-  const zoom = payload.bounds.zoom + payload.zoomOffset;
-  return Math.log2((200 / 128) * 4) - zoom - Math.log2(payload.imageWidth - 1);
-}
-
-// Size of the per-pixel differences on pixels both renders call escapers:
-// quantiles of |Δ| and the share within 4 f32 ulps of the anchor value
-// (pure narrowing/rounding noise, as opposed to a moved escape count).
-function deltaMagnitudes(anchorBytes, candidateBytes) {
-  const a = new Float32Array(
-    anchorBytes.buffer,
-    anchorBytes.byteOffset,
-    anchorBytes.length / 4,
-  );
-  const b = new Float32Array(
-    candidateBytes.buffer,
-    candidateBytes.byteOffset,
-    candidateBytes.length / 4,
-  );
-  const deltas = [];
-  let withinUlps = 0;
-  for (let i = 0; i < a.length; i++) {
-    if (!Number.isFinite(a[i]) || !Number.isFinite(b[i]) || a[i] === b[i])
-      continue;
-    const delta = Math.abs(a[i] - b[i]);
-    deltas.push(delta);
-    if (delta <= 4 * Math.abs(a[i]) * 2 ** -23) withinUlps++;
-  }
-  deltas.sort((x, y) => x - y);
-  const q = (f) =>
-    deltas.length
-      ? deltas[Math.min(deltas.length - 1, Math.floor(f * deltas.length))]
-      : 0;
-  return {
-    count: deltas.length,
-    p50: q(0.5),
-    p90: q(0.9),
-    p99: q(0.99),
-    max: deltas.length ? deltas[deltas.length - 1] : 0,
-    ulpFraction: deltas.length ? withinUlps / deltas.length : 0,
-  };
 }
 
 // Seeded shuffle (mulberry32 over an FNV-hashed seed) of the export's
@@ -263,60 +176,6 @@ function gpuPayload(payload) {
   };
 }
 
-// Colors truth and each renderer's values over truth's palette window, and
-// compares them. `refit` is the same comparison with the renderer's tile
-// colored over the window fitted to its own values, as the site would: a few
-// extreme pixels set that window, so it can recolor the whole tile slightly.
-async function colorReport(page, opts, { width, ...renders }) {
-  const { defaultColoring, paletteWindow } = await import("./visible.mjs");
-  const module = opts.variant ? 1 : 0;
-  const color = async (values, window) =>
-    Buffer.from(
-      await page.evaluate(
-        (i, v, c) => window.recolor(i, v, c),
-        module,
-        Buffer.from(
-          values.buffer,
-          values.byteOffset,
-          values.byteLength,
-        ).toString("base64"),
-        defaultColoring(window),
-      ),
-      "base64",
-    );
-  const window = paletteWindow(renders.truth, width);
-  const images = {};
-  for (const [name, values] of Object.entries(renders))
-    images[name] = await color(values, window);
-  const report = { window };
-  for (const [name, values] of Object.entries(renders)) {
-    if (name === "truth") continue;
-    const own = paletteWindow(values, width);
-    const refit = await color(values, own);
-    report[name] = {
-      ...compareColors(images.truth, images[name], width),
-      window: own,
-      refit: compareColors(images.truth, refit, width),
-    };
-  }
-  return report;
-}
-
-const percent = (share) => `${(share * 100).toFixed(2)}%`;
-
-function formatColors(colors) {
-  return ["gpu", "anchor", "variant"]
-    .filter((name) => colors[name])
-    .map((name) => {
-      const c = colors[name];
-      return (
-        `${name} ${percent(c.noticeable)} noticeable, ${percent(c.obvious)} obvious, ` +
-        `${percent(c.localNoticeable)} locally averaged`
-      );
-    })
-    .join("; ");
-}
-
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const corpus = JSON.parse(readFileSync(opts.corpus, "utf8"));
@@ -329,19 +188,8 @@ async function main() {
   }
   if (opts.filter) cases = cases.filter((c) => c.id.includes(opts.filter));
 
-  const anchor = readAnchorConfig();
-  const truthConfig = readTruthConfig();
-  const anchorMeta = readVariantMeta(anchor.variant);
-  if (!anchorMeta.gitSha.startsWith(anchor.gitSha)) {
-    throw new Error(
-      `Anchor artifact was built from ${anchorMeta.gitSha}, but anchor.json pins ` +
-        `${anchor.gitSha}; rebuild: node src/build.mjs ${anchor.variant} --ref ${anchor.gitSha}`,
-    );
-  }
-
-  const session = await startSession(
-    opts.variant ? [anchor.variant, opts.variant] : [anchor.variant],
-  );
+  const anchor = readAnchor();
+  const session = await startSession([anchor.variant, opts.variant]);
   const results = [];
   let failed = 0;
   // Outside coverage only: a render that threw or was not repeatable.
@@ -370,17 +218,6 @@ async function main() {
         };
         window.getGpuValues = async (payload) =>
           toBase64((await window.gpuLane.renderValues(payload)).values);
-        const fromBase64 = (text) =>
-          Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-        // The variants are the module instances the bench page loaded.
-        window.recolor = (variantIndex, values, coloring) => {
-          const image = window.recolorVariant(
-            variantIndex,
-            new Float32Array(fromBase64(values).buffer),
-            coloring,
-          );
-          return toBase64(image);
-        };
         window.timed = async (render) => {
           const start = performance.now();
           const values = await render();
@@ -392,7 +229,7 @@ async function main() {
     );
 
     console.log(
-      `GPU lane vs ${opts.reference === "anchor" ? `anchor @${anchor.gitSha.slice(0, 7)} (statistical tier)` : opts.reference === "truth" ? "sampled BigInt truth (truth tier)" : `anchor above 2^${truthConfig.crossoverSpacingLog2}, truth at or below`}, ` +
+      `GPU lane against ${opts.reference === "auto" ? "the anchor or truth, by depth" : opts.reference}, ` +
         `${opts.force ? "all exponent-2 cases (--force)" : "covered cases only"}\n`,
     );
     for (const benchCase of cases) {
@@ -416,10 +253,6 @@ async function main() {
         });
         continue;
       }
-      const anchorValues = Buffer.from(
-        await session.page.evaluate((a) => window.getValues(0, a), args),
-        "base64",
-      );
       // The first GPU render includes building the view's reference orbit.
       let gpuRenders;
       try {
@@ -444,189 +277,57 @@ async function main() {
         });
         continue;
       }
-      const [first, second] = gpuRenders.map((r) =>
-        Buffer.from(r.values, "base64"),
+      const deterministic = gpuRenders[0].values === gpuRenders[1].values;
+      const cpuRender = await session.page.evaluate(
+        (a) => window.timed(() => window.getValues(1, a)),
+        args,
       );
-      const variantRender =
-        opts.variant &&
-        (await session.page.evaluate(
-          (a) => window.timed(() => window.getValues(1, a)),
-          args,
-        ));
-      const variantValues =
-        variantRender && Buffer.from(variantRender.values, "base64");
-      const deterministic = first.equals(second);
-      if (!deterministic && !covered) broken++;
-      const log2Spacing = spacingLog2(payload);
-      const useTruth =
-        opts.reference === "truth" ||
-        (opts.reference === "auto" &&
-          log2Spacing <= truthConfig.crossoverSpacingLog2);
-      if (useTruth) {
-        const truthRows = await sampleTruth(
-          { ...payload, exponent: request.power },
-          { samples: opts.samples, seed: truthConfig.seed },
+      const width = payload.imageWidth;
+      const judge = async (base64) => {
+        const values = decodeFloats(base64);
+        const verdict = await judgeOutput(
+          session.page,
+          { anchor: 0, baseline: 1 },
+          payload,
+          values,
+          { which: opts.reference },
         );
-        const f32 = (buf) =>
-          new Float32Array(buf.buffer, buf.byteOffset, buf.length / 4);
-        const gpuStats = compareToTruth(f32(first), truthRows);
-        const anchorStats = compareToTruth(f32(anchorValues), truthRows);
-        // The summary lines report the raw output; the verdicts ignore
-        // differences too small to see.
-        const visible = (buf) =>
-          ignoreInvisible(f32(buf), truthRows, truthConfig.invisibleDelta);
-        const variantStats =
-          variantValues && compareToTruth(f32(variantValues), truthRows);
-        const gpuJudged = visible(first);
-        const anchorJudged = visible(anchorValues);
-        const verdict = judgeTruth(
-          compareToTruth(gpuJudged, truthRows),
-          anchor.statisticalBudgets,
-          truthConfig.extraBudgets,
-        );
-        const anchorVerdict = judgeTruth(
-          compareToTruth(anchorJudged, truthRows),
-          anchor.statisticalBudgets,
-          truthConfig.extraBudgets,
-        );
-        // Whole tile sampled: run the full statistical tier (every axis,
-        // spatial ones included) with the truth buffer as the reference.
-        let fullGpu = null;
-        let fullAnchor = null;
-        let fullVariant = null;
-        let colors = null;
-        if (truthRows.length === payload.imageWidth * payload.imageHeight) {
-          const truthValues = new Float32Array(truthRows.length);
-          for (const { pixel, value } of truthRows) truthValues[pixel] = value;
-          const truthBuf = Buffer.from(truthValues.buffer);
-          fullGpu = diffValuesStatistical(
-            truthBuf,
-            Buffer.from(gpuJudged.buffer),
-            payload.imageWidth,
-            anchor.statisticalBudgets,
-          );
-          fullAnchor = diffValuesStatistical(
-            truthBuf,
-            Buffer.from(anchorJudged.buffer),
-            payload.imageWidth,
-            anchor.statisticalBudgets,
-          );
-          fullVariant =
-            variantValues &&
-            diffValuesStatistical(
-              truthBuf,
-              Buffer.from(visible(variantValues).buffer),
-              payload.imageWidth,
-              anchor.statisticalBudgets,
-            );
-          if (opts.colors)
-            colors = await colorReport(session.page, opts, {
-              width: payload.imageWidth,
-              truth: truthValues,
-              gpu: f32(first),
-              anchor: f32(anchorValues),
-              ...(variantValues && { variant: f32(variantValues) }),
-            });
-        }
-        // Whole tile: the full tier decides, plus any extra absolute bounds.
-        // Sample: the sampled shared axes decide.
-        const pass =
-          (fullGpu
-            ? fullGpu.pass && verdict.extraReasons.length === 0
-            : verdict.pass) && deterministic;
-        if (!pass && covered) failed++;
-        console.log(
-          `${benchCase.id} (spacing 2^${log2Spacing.toFixed(1)}, truth tier, ${truthRows.length} samples)` +
-            `${deterministic ? "" : "  GPU A/A: NOT DETERMINISTIC"}` +
-            `${covered ? "" : "  (outside coverage)"}`,
-        );
-        // Whole tile: the full-tier lines below decide, so these summary
-        // lines carry no verdict of their own.
-        console.log(
-          `    ${formatTruthStats("gpu   ", gpuStats, fullGpu ? null : verdict)}`,
-        );
-        console.log(
-          `    ${formatTruthStats("anchor", anchorStats, fullAnchor ? null : anchorVerdict)}`,
-        );
-        if (fullGpu) {
-          const judgedAgainst = `truth within ${truthConfig.invisibleDelta} iterations`;
-          console.log(
-            `    ${formatStatisticalResult("gpu    vs truth", fullGpu, judgedAgainst)}`,
-          );
-          console.log(
-            `    ${formatStatisticalResult("anchor vs truth", fullAnchor, judgedAgainst)}`,
-          );
-          if (fullVariant)
-            console.log(
-              `    ${formatStatisticalResult(`${opts.variant} vs truth`, fullVariant, judgedAgainst)}`,
-            );
-        }
-        if (colors) console.log(`    colors: ${formatColors(colors)}`);
-        results.push({
-          id: benchCase.id,
-          re: benchCase.re,
-          im: benchCase.im,
-          zoom: benchCase.zoom,
-          iterations: benchCase.iterations,
-          log2Spacing,
-          tier: "truth",
-          gpuMs: gpuRenders.map((r) => r.ms),
-          ...(variantRender && { variantMs: variantRender.ms }),
-          ...(variantStats && {
-            variant: { ...variantStats, full: fullVariant },
-          }),
-          ...(colors && { colors }),
-          covered,
-          deterministic,
-          pass,
-          sampled: !fullGpu,
-          gpu: {
-            ...gpuStats,
-            ...verdict,
-            pass: fullGpu ? pass : verdict.pass,
-            full: fullGpu,
-          },
-          anchor: {
-            ...anchorStats,
-            ...anchorVerdict,
-            pass: fullAnchor
-              ? fullAnchor.pass && anchorVerdict.extraReasons.length === 0
-              : anchorVerdict.pass,
-            full: fullAnchor,
-          },
-        });
-        continue;
-      }
-      const stats = diffValuesStatistical(
-        anchorValues,
-        first,
-        payload.imageWidth,
-        anchor.statisticalBudgets,
-      );
-      const pass = stats.pass && deterministic;
-      const magnitude = deltaMagnitudes(anchorValues, first);
+        return { verdict, values };
+      };
+      // What goes into --json: no pixel buffers.
+      const summary = ({ verdict: { reference, ...rest }, values }) => ({
+        ...rest,
+        reference: reference.kind,
+        drift: measureDrift(reference.values, values, width),
+      });
+      const gpu = await judge(gpuRenders[0].values);
+      const cpu = await judge(cpuRender.values);
+      const pass = gpu.verdict.pass && deterministic;
       if (!pass && covered) failed++;
+      if (!deterministic && !covered) broken++;
       console.log(
-        `${formatStatisticalResult(benchCase.id, stats)}` +
-          `${deterministic ? "" : "  GPU A/A: NOT DETERMINISTIC"}` +
-          `${covered ? "" : "  (outside coverage)"}`,
+        describeVerdict(benchCase.id, gpu.verdict, gpu.values, width) +
+          `${deterministic ? "" : "\n    GPU A/A: NOT DETERMINISTIC"}` +
+          `${covered ? "" : "\n    (outside coverage)"}`,
       );
-      console.log(
-        `    escaper |Δ| (both finite, ${magnitude.count} px): p50 ${magnitude.p50.toExponential(1)}, ` +
-          `p90 ${magnitude.p90.toExponential(1)}, p99 ${magnitude.p99.toExponential(1)}, ` +
-          `max ${magnitude.max.toExponential(1)}; ≤ 4 f32 ulp: ${(magnitude.ulpFraction * 100).toFixed(1)}%`,
-      );
+      if (!cpu.verdict.pass)
+        console.log(
+          `    ${describeVerdict(`CPU (${opts.variant})`, cpu.verdict, cpu.values, width)}`,
+        );
       results.push({
         id: benchCase.id,
+        re: benchCase.re,
+        im: benchCase.im,
         zoom: benchCase.zoom,
         iterations: benchCase.iterations,
-        log2Spacing,
-        tier: "anchor",
+        log2Spacing: spacingLog2(payload),
         covered,
         deterministic,
         pass,
-        stats,
-        magnitude,
+        gpu: summary(gpu),
+        cpu: summary(cpu),
+        gpuMs: gpuRenders.map((r) => r.ms),
+        cpuMs: cpuRender.ms,
       });
     }
   } finally {
@@ -649,14 +350,6 @@ async function main() {
   if (judged.length === 0 && !opts.force) {
     console.error(
       "FAIL: no covered case was judged (filter, holdout or cutoff left nothing)",
-    );
-    process.exit(1);
-  }
-  // Sampled truth verdicts use floors calibrated on whole tiles, so they are
-  // weaker than the gate (review 2026-11-18): never let them pass a run.
-  if (results.some((r) => r.sampled)) {
-    console.error(
-      "NOTE: --samples runs are exploratory, not a gate run (exit 1); use the default whole-tile truth",
     );
     process.exit(1);
   }

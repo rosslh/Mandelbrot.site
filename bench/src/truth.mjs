@@ -1,7 +1,7 @@
-// Sampled BigInt ground truth for a tile (the truth tier; Ross's 2026-11-17
-// directive, LOG entry of that date). Past the depth where the f64-direct
-// anchor stops being the more precise side, GPU output is judged against
-// this instead of the anchor.
+// Sampled BigInt ground truth for a tile (Ross's 2026-11-17 directive, LOG
+// entry of that date). Past the depth where the f64-direct anchor stops being
+// the more precise side, output is judged against this instead of the anchor
+// (reference.mjs).
 //
 // sampleTruth(payload, { samples, seed }) picks `samples` pixels uniformly
 // WITHOUT replacement over the whole tile (escapers and interior alike, so
@@ -110,7 +110,19 @@ export function frame(payload) {
     originIm: decToFixed(payload.originIm, bits),
     maxIterations: payload.iterations,
     smooth: payload.smoothColoring !== false,
+    exponent: payload.exponent ?? 2,
   };
+}
+
+// (re + i im)^exponent in fixed point, by square and multiply.
+function complexPower(re, im, exponent, B) {
+  let [r, i] = [re, im];
+  for (let bit = 1 << (30 - Math.clz32(exponent)); bit > 0; bit >>= 1) {
+    [r, i] = [(r * r - i * i) >> B, (2n * r * i) >> B];
+    if (exponent & bit)
+      [r, i] = [(r * re - i * im) >> B, (r * im + i * re) >> B];
+  }
+  return [r, i];
 }
 
 export function truthForPixel(f, pixel) {
@@ -130,7 +142,7 @@ export function truthForPixel(f, pixel) {
   // Closed-form interior: main cardioid and period-2 bulb. f64 decides these
   // only with an absolute margin far above its rounding error (~1e-16), so a
   // pixel near either boundary (cusp and needle views) iterates instead.
-  {
+  if (f.exponent === 2) {
     const x = toNum(cr);
     const y = toNum(ci);
     const q = (x - 0.25) * (x - 0.25) + y * y;
@@ -152,9 +164,15 @@ export function truthForPixel(f, pixel) {
     const zr2 = (zr * zr) >> B;
     const zi2 = (zi * zi) >> B;
     if (zr2 + zi2 >= nine) break;
-    const zri = (zr * zi) >> B;
-    zr = zr2 - zi2 + cr;
-    zi = 2n * zri + ci;
+    if (f.exponent === 2) {
+      const zri = (zr * zi) >> B;
+      zr = zr2 - zi2 + cr;
+      zi = 2n * zri + ci;
+    } else {
+      const [pr, pi] = complexPower(zr, zi, f.exponent, B);
+      zr = pr + cr;
+      zi = pi + ci;
+    }
     i++;
     if (zr === savedR && zi === savedI) return Infinity;
     if (++lam === power) {
@@ -169,7 +187,7 @@ export function truthForPixel(f, pixel) {
   return (
     i -
     Math.log(Math.log(Math.hypot(toNum(zr), toNum(zi))) / Math.log(3)) /
-      Math.LN2
+      Math.log(f.exponent)
   );
 }
 
@@ -210,6 +228,7 @@ function cacheKey(payload, samples, seed, extraBits = EXTRA_BITS) {
         w: payload.imageWidth,
         h: payload.imageHeight,
         smooth: payload.smoothColoring !== false,
+        ...((payload.exponent ?? 2) !== 2 && { exponent: payload.exponent }),
         samples,
         seed,
         ...(extraBits !== 160 ? { extraBits } : {}),
@@ -219,35 +238,15 @@ function cacheKey(payload, samples, seed, extraBits = EXTRA_BITS) {
     .slice(0, 24);
 }
 
-export async function sampleTruth(
-  payload,
-  { samples = Infinity, seed = "truth" } = {},
-) {
-  if ((payload.exponent ?? 2) !== 2)
-    throw new Error("truth tier: exponent 2 only");
-  const total = payload.imageWidth * payload.imageHeight;
-  // Whole tile ("all") or a positive integer sample; anything else (NaN, 0,
-  // negative) would sample nothing and pass every axis.
-  if (!(samples === Infinity || (Number.isInteger(samples) && samples > 0)))
+/** Exact values of the given pixels, as { pixel, value } in pixel order,
+ * computed on all but one core. Not cached. */
+export async function truthForPixels(payload, pixels) {
+  if (
+    !(Number.isInteger(payload.exponent ?? 2) && (payload.exponent ?? 2) >= 2)
+  )
     throw new Error(
-      `truth tier: samples must be a positive integer or all, got ${samples}`,
+      `truth needs a whole exponent from 2, got ${payload.exponent}`,
     );
-  samples = samples >= total ? "all" : samples;
-  const key = cacheKey(payload, samples, seed);
-  const path = join(cacheDir, `${key}.json`);
-  if (existsSync(path)) {
-    return JSON.parse(readFileSync(path, "utf8")).map(([pixel, value]) => ({
-      pixel,
-      value: value === null ? Infinity : value,
-    }));
-  }
-  // The pick depends on the view, not the precision, so precision checks
-  // compare the same pixels.
-  const pixels = samplePixels(
-    total,
-    samples === "all" ? total : samples,
-    `${seed}|${cacheKey(payload, samples, seed, 160)}`,
-  );
   const threads = Math.max(1, availableParallelism() - 1);
   // Interleave so heavy and light pixels spread across threads.
   const chunks = Array.from({ length: threads }, () => []);
@@ -281,6 +280,37 @@ export async function sampleTruth(
   const rows = parts.flat().sort((a, b) => a.pixel - b.pixel);
   if (rows.length !== pixels.length)
     throw new Error(`truth: ${rows.length} rows for ${pixels.length} pixels`);
+  return rows;
+}
+
+export async function sampleTruth(
+  payload,
+  { samples = Infinity, seed = "truth" } = {},
+) {
+  const total = payload.imageWidth * payload.imageHeight;
+  // Whole tile ("all") or a positive integer sample; anything else (NaN, 0,
+  // negative) would sample nothing and pass every axis.
+  if (!(samples === Infinity || (Number.isInteger(samples) && samples > 0)))
+    throw new Error(
+      `truth tier: samples must be a positive integer or all, got ${samples}`,
+    );
+  samples = samples >= total ? "all" : samples;
+  const key = cacheKey(payload, samples, seed);
+  const path = join(cacheDir, `${key}.json`);
+  if (existsSync(path)) {
+    return JSON.parse(readFileSync(path, "utf8")).map(([pixel, value]) => ({
+      pixel,
+      value: value === null ? Infinity : value,
+    }));
+  }
+  // The pick depends on the view, not the precision, so precision checks
+  // compare the same pixels.
+  const pixels = samplePixels(
+    total,
+    samples === "all" ? total : samples,
+    `${seed}|${cacheKey(payload, samples, seed, 160)}`,
+  );
+  const rows = await truthForPixels(payload, pixels);
   mkdirSync(cacheDir, { recursive: true });
   // Write then rename, so an interrupted run never leaves a partial file.
   const temp = `${path}.${process.pid}.tmp`;
@@ -292,176 +322,6 @@ export async function sampleTruth(
   );
   renameSync(temp, path);
   return rows;
-}
-
-// Sample-based comparison of a values buffer (Float32, Infinity = interior)
-// against truth rows. Values are compared after narrowing truth to f32, as
-// tiles store them.
-export function compareToTruth(values, truthRows) {
-  let flipsToInterior = 0; // truth escapes, candidate interior
-  let flipsToEscaper = 0; // truth interior, candidate escapes
-  let truthInterior = 0;
-  let candInterior = 0;
-  let common = 0;
-  let exact = 0;
-  let pos = 0;
-  let neg = 0;
-  let countMoved = 0;
-  const truthEsc = [];
-  const candEsc = [];
-  const absDeltas = [];
-  for (const { pixel, value } of truthRows) {
-    const c = values[pixel];
-    const tInt = !Number.isFinite(value);
-    const cInt = !Number.isFinite(c);
-    if (tInt) truthInterior++;
-    if (cInt) candInterior++;
-    if (tInt && cInt) continue;
-    if (tInt) {
-      flipsToEscaper++;
-      continue;
-    }
-    if (cInt) {
-      flipsToInterior++;
-      continue;
-    }
-    common++;
-    const t = Math.fround(value);
-    truthEsc.push(t);
-    candEsc.push(c);
-    const d = c - t;
-    if (d === 0) exact++;
-    else if (d > 0) pos++;
-    else neg++;
-    absDeltas.push(Math.abs(d));
-    if (Math.floor(c) !== Math.floor(t)) countMoved++;
-  }
-  absDeltas.sort((a, b) => a - b);
-  truthEsc.sort((a, b) => a - b);
-  candEsc.sort((a, b) => a - b);
-  const q = (arr, f) =>
-    arr.length ? arr[Math.min(arr.length - 1, Math.floor(f * arr.length))] : 0;
-  let quantileDrift = 0;
-  for (const f of [0.25, 0.5, 0.75]) {
-    const a = q(truthEsc, f);
-    const b = q(candEsc, f);
-    if (a > 0) quantileDrift = Math.max(quantileDrift, Math.abs(b - a) / a);
-  }
-  return {
-    samples: truthRows.length,
-    truthInterior,
-    candInterior,
-    flipsToInterior,
-    flipsToEscaper,
-    common,
-    exact,
-    pos,
-    neg,
-    countMoved,
-    medianAbsDelta: q(absDeltas, 0.5),
-    p90AbsDelta: q(absDeltas, 0.9),
-    quantileDrift,
-  };
-}
-
-// Copy of a values buffer with every escaper within `invisibleDelta`
-// iterations of truth set equal to it, so that no axis of the tier judges a
-// difference nobody can see (Ross, 2026-12-29; truth.json). Escaper/interior
-// flips are always visible and stay.
-export function ignoreInvisible(values, truthRows, invisibleDelta) {
-  const judged = Float32Array.from(values);
-  for (const { pixel, value } of truthRows) {
-    const t = Math.fround(value);
-    if (Math.abs(judged[pixel] - t) <= invisibleDelta) judged[pixel] = t;
-  }
-  return judged;
-}
-
-// Sampled truth-tier verdict. Shared axes keep the anchor tier's budgets
-// (anchor.json statisticalBudgets): flip imbalance, sign imbalance and
-// central-quantile drift. extraBudgets (truth.json) add absolute bounds on
-// counts moved and exact share; null fields are report-only. A whole-tile
-// run is decided by the full statistical tier instead (gpu-check), with
-// only extraReasons taken from here.
-export function judgeTruth(stats, statisticalBudgets, extraBudgets) {
-  const sharedReasons = [];
-  const extraReasons = [];
-  const flips = stats.flipsToInterior + stats.flipsToEscaper;
-  const flipImbalance = Math.abs(stats.flipsToInterior - stats.flipsToEscaper);
-  const flipAllowance = Math.max(
-    statisticalBudgets.flipImbalanceFloor,
-    statisticalBudgets.flipImbalanceSigma * Math.sqrt(flips),
-  );
-  if (flipImbalance > flipAllowance)
-    sharedReasons.push(
-      `flip imbalance ${flipImbalance} > ${flipAllowance.toFixed(0)}`,
-    );
-  const signCount = stats.pos + stats.neg;
-  const signImbalance = Math.abs(stats.pos - stats.neg);
-  const signAllowance = Math.max(
-    statisticalBudgets.signImbalanceFloor,
-    statisticalBudgets.signImbalanceSigma * Math.sqrt(signCount),
-  );
-  if (signImbalance > signAllowance)
-    sharedReasons.push(
-      `sign imbalance +${stats.pos}/-${stats.neg} > ${signAllowance.toFixed(0)}`,
-    );
-  if (
-    stats.common >= 50 &&
-    stats.quantileDrift > statisticalBudgets.maxQuantileDrift
-  )
-    sharedReasons.push(
-      `quantile drift ${(stats.quantileDrift * 100).toFixed(2)}%`,
-    );
-  const escapers = stats.common + stats.flipsToInterior;
-  const moved = escapers
-    ? (stats.countMoved + stats.flipsToInterior) / escapers
-    : 0;
-  const exactShare = stats.common ? stats.exact / stats.common : 1;
-  if (
-    extraBudgets?.maxCountMovedFraction != null &&
-    moved > extraBudgets.maxCountMovedFraction
-  )
-    extraReasons.push(
-      `counts moved ${(moved * 100).toFixed(1)}% > ${(extraBudgets.maxCountMovedFraction * 100).toFixed(1)}%`,
-    );
-  if (
-    extraBudgets?.minExactShare != null &&
-    stats.common >= 50 &&
-    exactShare < extraBudgets.minExactShare
-  )
-    extraReasons.push(
-      `exact share ${(exactShare * 100).toFixed(1)}% < ${(extraBudgets.minExactShare * 100).toFixed(1)}%`,
-    );
-  const reasons = [...sharedReasons, ...extraReasons];
-  return {
-    pass: reasons.length === 0,
-    reasons,
-    sharedReasons,
-    extraReasons,
-    flipImbalance,
-    signImbalance,
-    moved,
-    exactShare,
-  };
-}
-
-function movedFraction(s) {
-  const escapers = s.common + s.flipsToInterior;
-  return escapers ? (s.countMoved + s.flipsToInterior) / escapers : 0;
-}
-
-export function formatTruthStats(label, s, verdict) {
-  return (
-    `${label}: ${s.common}/${s.samples} common esc, exact ${s.exact}, +${s.pos}/-${s.neg}, ` +
-    `moved ${(movedFraction(s) * 100).toFixed(1)}%, flips →int ${s.flipsToInterior} →esc ${s.flipsToEscaper}, ` +
-    `med|Δ| ${s.medianAbsDelta.toExponential(1)}, qdrift ${(s.quantileDrift * 100).toFixed(2)}%` +
-    (verdict === null
-      ? ""
-      : verdict.reasons.length
-        ? `  FAIL: ${verdict.reasons.join("; ")}`
-        : "  ok")
-  );
 }
 
 if (!isMainThread && workerData?.truthJob) {

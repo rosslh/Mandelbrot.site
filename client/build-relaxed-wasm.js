@@ -14,8 +14,8 @@
 //
 // Output policy: the relaxed kernel's output is float-rounding-class
 // different from the fallback (hardware FMA in the quadratic escape loop).
-// It ships under the anchor-relative statistical-equivalence gate, not
-// byte-exactness - see bench/LOG.md 2026-07-10 and bench/src/tolerance.mjs.
+// Both builds must look the same as the benchmark harness's reference - see
+// bench/src/perceptual.mjs.
 
 const { spawnSync } = require("child_process");
 const path = require("path");

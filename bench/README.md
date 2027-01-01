@@ -17,7 +17,9 @@ Run from this directory (`npm install` first):
 - `npm run build-variant`: build a wasm variant with specific flags.
 - `npm run run`: benchmark a variant against the corpus.
 - `npm run compare`: compare variant results against the baseline.
-- `npm run pixel-check`: verify output is byte-identical to the baseline.
+- `npm run pixel-check`: check that a variant's output does not look different
+  (`--exact` to ask for byte-identical output instead).
+- `npm test`: unit tests of the output check.
 - `npm run verify-e2e`: correctness gate that drives the built client dist
   (`client/dist`) in Chrome through the published deep-zoom coordinates in
   [`corpus/deep-coords.json`](corpus/deep-coords.json) (magnification 10^31
@@ -60,10 +62,12 @@ A change ships only if it clears:
 1. **Significance**: per-pathway geomean deltas vs the baseline, with the
    harness's noise floor validated by A/A runs (two identical builds must
    show no significant difference).
-2. **Correctness**: output must be byte-identical to the baseline on every
-   corpus case. Changes that legitimately alter floating-point results
-   (e.g. hardware FMA) can instead use the opt-in anchor-relative
-   statistical-equivalence tier defined in `src/tolerance.mjs`.
+2. **Correctness**: nobody could see a difference in the output on any
+   corpus case. Tiles are colored as the site colors them and compared with a
+   fixed reference (exact BigInt results for deep views, a pinned build
+   elsewhere), so small accepted differences never add up. A visible
+   change still passes if exact results show it is a correction. The rule and its
+   limits are in `src/perceptual.mjs`.
 3. **Holdout**: a final validation run on cases not used while iterating.
 
 The `perf-experiment` skill (`.claude/skills/perf-experiment`) automates

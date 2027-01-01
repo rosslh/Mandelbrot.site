@@ -1,6 +1,6 @@
 ---
 name: perf-experiment
-description: Run performance experiments for Mandelbrot tile generation in Chrome - the WebGPU rendering lane (the active focus) and the WebAssembly lanes it falls back to; build variants (shader/kernel changes, alternative compiler/optimizer flags, client changes), benchmark them against a baseline across real and synthetic workloads, verify correctness, and apply measured winners to the production config. Use when asked to optimize tile generation, GPU or wasm performance, or run/interpret benchmarks.
+description: Run performance experiments for Mandelbrot tile generation in Chrome - the WebAssembly (CPU) and WebGPU lanes, on equal terms; build variants (shader/kernel changes, alternative compiler/optimizer flags, client changes), benchmark them against a baseline across real and synthetic workloads, verify correctness, and apply measured winners to the production config. Use when asked to optimize tile generation, GPU or wasm performance, or run/interpret benchmarks.
 ---
 
 # Mandelbrot tile-rendering performance experiments (WebGPU and wasm)
@@ -66,7 +66,7 @@ tier is unaffected.
   relaxed-simd browsers get via WebAssembly.validate detection in
   client/js/worker.js) adds `+relaxed-simd` to RUSTFLAGS: the quadratic
   direct kernel uses hardware FMA there (rounding-class output, judged by
-  the statistical tier below; the fallback lane stays byte-exact and is
+  the output gate below; the fallback lane is
   what the anchor and blessed enrich hashes track). A no-flag bench build
   reproduces the fallback lane; add `--rustflags "-C
   target-feature=+simd128,+relaxed-simd"` for the fast lane. Each visitor
@@ -77,16 +77,15 @@ tier is unaffected.
   Safari) only selects the faster artifact - do not add wasm features
   beyond these without flagging the compat change.
 
-## WebGPU lane — the active focus (2026-11-12 directive)
+## WebGPU lane
 
-Decided by Ross 2026-11-12 (LOG entry of the same date). The wasm lanes have
-had their byte-exact headroom mined (see the settled verdicts below); the
-next large wins are expected from rendering tiles on the GPU.
+Decided by Ross 2026-11-12 (LOG entry of the same date). It has no priority
+over the wasm lanes (see "Prioritizing experiments" below).
 
 **How it ships (Ross, issue #58; LOG 2026-12-30): a setting, "Renderer", with
-the options Auto, CPU (the default) and GPU.** So the wasm lanes stay the
-default renderer for every visitor, and a GPU win reaches only those who
-choose GPU or Auto.
+the options Auto (the default since 2027-01-01, Ross), CPU and GPU.** So a
+GPU win at z46–z60 reaches every visitor whose browser has a usable GPU, phones
+excepted, and everything else is drawn by the wasm lanes.
 
 - **What the GPU can draw** is decided by `gpuLimit` in
   `client/js/gpuSupport.js`, which also words the reason shown under the
@@ -114,7 +113,7 @@ choose GPU or Auto.
   rendering or makes no progress for 15 s, wasm finishes the view and the
   setting stays on CPU until the user changes it. A single failed tile, a
   lost job included, just falls back to wasm.
-- **Settled, needs Ross to re-open:** turning the GPU on by default; racing
+- **Settled, needs Ross to re-open:** the GPU on phones; racing
   the GPU against the CPU or splitting a view between them (rejected as more
   machinery than Auto's fixed cutoff needs; revisit only if the cutoff proves
   wrong on other devices).
@@ -123,14 +122,10 @@ choose GPU or Auto.
 
 - **Role: final tiles, not previews.** Where a hardware WebGPU adapter is
   available, the GPU renders the tile the user keeps. Its output is judged
-  by the **statistical-equivalence tier against the pinned anchor**
-  (`--statistical`, same budgets as the relaxed-FMA lane). Past the depth
-  where the f64 anchor stops being the more precise side, it is judged
-  instead by the **truth tier against sampled BigInt truth** (Ross,
-  2026-11-17; LOG directive of that date). The GPU output can never be
+  by the same rule as the wasm builds': it may not look different from the
+  reference (`gpu-check`; see the output policy below). It can never be
   byte-exact (WGSL has no f64, and shader compilers may contract or
-  reorder float ops differently per driver). The wasm fallback lane stays
-  byte-exact, and the anchor and blessed enrich hashes keep tracking it.
+  reorder float ops differently per driver).
 - **API: WebGPU compute, wasm fallback.** No WebGL2 lane unless a later
   decision adds one. Detect in the worker (`navigator.gpu`, then
   `requestAdapter()`; treat `adapter.info.isFallbackAdapter` and a
@@ -140,10 +135,6 @@ choose GPU or Auto.
   `gpu-probe.mjs`), so the lane can live beside `render_tile` in
   client/js/worker.js. Browsers without WebGPU (and every view the GPU
   lane does not cover) keep the current dual wasm build unchanged.
-- **Priority: GPU items outrank wasm items.** The 2026-07-09 direct-f64
-  focus directive is superseded: the wasm tiers become the fallback lane
-  and regression guards. A wasm change still ships on its merits, but the
-  backlog's top items are GPU items.
 - **GPU work ships to `main` incrementally, and the live site must keep
   working.** Ross pre-approved GPU-lane ships that stay inside this policy
   (2026-11-12), so they are not held. Each must pass improve-performance's
@@ -152,8 +143,8 @@ choose GPU or Auto.
   time, which keeps every step small enough to verify and to revert, and Auto's
   only for classes where the GPU also wins end to end. With the renderer on
   CPU, nothing may change: no tax, no GPU work beyond the check for an adapter.
-  Anything outside the policy (on by default, anchor or budget changes, a
-  wasm-lane output change, a new dependency, a tax) is still held.
+  Anything outside the policy (phones, a change to the anchor or the
+  output gate's limits, a new dependency, a tax) is still held.
 
 ### Precision and pathway coverage
 
@@ -181,9 +172,8 @@ where a GPU kernel can save seconds, so rank by them, not by view share.
 **Re-opened by this directive (criteria changed: output policy and compute
 substrate):** "grid-z47-i50000's ~45 s is irreducible exact work" was a
 byte-exact CPU verdict; it does not bind a statistically gated GPU lane.
-BLA/series approximation stay settled negative on the CPU, but are worth a
-fresh look on the GPU only if plain GPU perturbation leaves deep heavies
-slow. Every other settled verdict stands.
+BLA/series approximation are open again on both lanes since 2027-01-01 (R1,
+R2 and R4 in the backlog). Every other settled verdict stands.
 
 ### What the GPU lane must reproduce
 
@@ -221,16 +211,12 @@ including the tier reported to tierOverlay.
 - The wasm-level runners (run.mjs, run-grid.mjs) and the correctness tools
   (pixel-check, validate, enrich) only load wasm artifacts. GPU work has its
   own tools:
-  - `gpu-check` (statistical tier vs the anchor; `--module` for a prototype
-    kernel, `--holdout`). `--reference truth` is the truth tier (2026-11-18,
-    `src/truth.mjs`): BigInt truth for every pixel of the tile (or
-    `--samples N`, a uniform sample), judged by the same statistical tier
-    and budgets with truth as the reference, printed beside the anchor's
-    own error against the same truth. Differences up to `invisibleDelta`
-    are ignored in the verdict; the `gpu` and `anchor` summary lines above it
-    still report the raw output. Truth is cached under
-    `results/truth-cache`. `--reference auto` switches at truth.json's
-    `crossoverSpacingLog2`;
+  - `gpu-check` (the output gate for the GPU kernel; `--module` for a prototype
+    kernel, `--holdout` for fresh views). `--reference` forces truth or the
+    anchor instead of choosing by depth (truth.json's `crossoverSpacingLog2`).
+    Truth is cached under `results/truth-cache`. It also judges the wasm build
+    named by `--variant` (default `baseline`) and prints that only when it
+    fails;
   - `gpu-truth` (BigInt arbiter when the GPU and the anchor disagree);
   - `gpu-dispatch` (the slowest tiles in coverage, alone and with 7 at once;
     run it after any kernel or job-size change);
@@ -255,7 +241,7 @@ including the tier reported to tierOverlay.
 - **The anchor is f64 direct, so its own precision runs out with depth**
   (53 − log2(1/spacing) sub-pixel bits). From about z35 it is less accurate
   than an f32-perturbation GPU kernel, and its coordinate rounding comes out
-  one-directional, which the tier's sign axis flags. Before calling a deep
+  one-directional, which gpu-check notes as a sign imbalance. Before calling a deep
   GPU failure a kernel bug, run gpu-truth on it (LOG 2026-11-15).
 - client/js/worker.js is plain JS (not type-checked), so GPU code there
   needs no type package; TypeScript 5.9's lib.dom has no WebGPU types, and
@@ -281,7 +267,7 @@ node src/run-e2e.mjs --variants base-dist,exp-dist
 # Algorithmic winners additionally pass the holdout ship gate before applying
 # (fresh sample from the events export; see "Holdout validation" below):
 node src/validate.mjs --variants baseline,myexp
-node src/validate.mjs --variants baseline,myexp --pixel-check   # if any accepted diff
+node src/validate.mjs --variants baseline,myexp --pixel-check   # if output changed
 ```
 
 run-e2e measures navigation → last tile done on the real client (includes
@@ -330,17 +316,10 @@ A small regression on a millisecond-scale case is an acceptable price for
 seconds off a heavyweight case — say so explicitly in the log rather than
 letting a geomean average it away.
 
-**Focus directive (2026-11-12, Ross): the WebGPU lane comes first** (see
-"WebGPU lane" above). The 2026-07-09 directive below now governs only the
-wasm lanes, which are the fallback and regression guards.
-
-**Former focus directive (2026-07-09, user): prioritize the direct (plain-f64)
-pathway.** It serves ~91% of real views (16,644 of 18,370 deduped export
-views) and, after the 2026-07-07/09 deep-zoom ships, it is where the
-un-mined headroom is: pick direct-tier targets first, treat the deep tiers
-as regression guards. The deep-zoom settled verdicts (pf64 byte-exact space
-exhausted; iteration-skipping negative; z400+ traffic-gated) are unchanged
-by this — do not re-open them under the new focus.
+**No lane comes first (Ross, 2027-01-01).** CPU (wasm) and GPU work compete on
+the same terms: rank every item by the time it would save on real views. This
+ends the 2026-11-12 GPU-first directive and the 2026-07-09 direct-tier one
+before it. The direct tier still serves ~91% of real views (2026-07-08 export).
 
 **Decompose before you optimize.** Attribute the slow case's time with a
 direct measurement (e.g. run.mjs's cold-vs-warm split separates
@@ -391,16 +370,12 @@ not track the tree. Use `--filter` to iterate quickly on the pathway you're
 changing, then do a full-corpus run before drawing conclusions: algorithmic
 changes often trade one pathway against another, and corpus pairs (tileSize,
 smoothColoring, multibrot exponent) exist precisely to isolate those costs.
-Correctness gate for code changes is `cargo test`, not pixel-check (see
-below).
+Code changes also need `cargo test` (see below).
 
 ## Correctness gates (mandatory before applying any winner)
 
-- **Flag-only change** (opt-level, lto, wasm-opt, codegen-units):
-  `node src/pixel-check.mjs --a baseline --b <variant>` must report all cases
-  byte-identical. Float reassociation (e.g. ffast-math-style RUSTFLAGS,
-  wasm-opt --fast-math) legitimately changes pixels — such experiments go
-  through the anchor-relative tolerance gate below, not --allow-diff.
+- **Any change:** `node src/pixel-check.mjs --b <variant>` must pass: no case
+  may look different (see the output policy below).
 - **Rust code change**: `cargo test` must pass (insta snapshot suite). Use
   `cargo insta test --accept` only when the visual diff is understood and
   intended. Then rebuild the variant and re-run the benchmark.
@@ -410,69 +385,50 @@ below).
   changes that snuck in across experiments. Intentional changes are
   re-blessed with `--check <variant> --bless` plus a LOG.md justification.
 
-### Output policy: byte-exact by default, anchor-relative tolerance by opt-in
+### Output policy: nobody may be able to see a difference
 
-Decided by the user 2026-07-10 (LOG entry of the same date). Byte-exactness
-stays the default bar for everything above. An experiment whose output
-change is float-rounding-class (FMA, reassociation) may instead opt into
-the **tolerance gate**, which bounds deviation against a PINNED ANCHOR
-build — never against the experiment's own predecessor, so accepted
-deviation can never compound across ships (no drift ratchet):
+Ross, 2027-01-01 (LOG entry of that date). This replaced "byte-exact by
+default" and the two opt-in tiers (`--tolerance`, `--statistical`), for both
+wasm builds and the GPU lane. Output may change as long as the picture does
+not look different:
 
 ```sh
-node src/pixel-check.mjs --b <variant> --tolerance              # fixed corpus
-node src/validate.mjs --variants base,<variant> --pixel-check --tolerance  # holdout
+node src/pixel-check.mjs --b <variant>                            # fixed corpus
+node src/validate.mjs --variants base,<variant> --pixel-check     # fresh holdout
+node src/gpu-check.mjs [--holdout N]                              # GPU kernel
 ```
 
-The anchor is pinned in committed `bench/anchor.json` (variant name, git
-sha, budgets); the artifact itself is machine-local and regenerated with
-`node src/build.mjs anchor --ref <pinned-sha>` (the runners verify the
-artifact's meta sha against the pin and refuse a stale one). The diff runs
-on smoothed escape VALUES, not RGBA. Budgets (committed): max |Δ| ≤ 1.0
-iteration on escapers, ≤ 0.1% of pixels differing, largest 4-connected
-diff blob ≤ 2 px, and **zero escaper↔interior flips** — a flip's delta is
-unbounded, so flip-class changes (Mariani-speck-like fills) always
-escalate to the user rather than passing quietly. A failing tolerance run
-is an escalation, not an acceptance path: the change is either wrong or
-needs a deliberate re-anchor (LOG.md entry + re-pin anchor.json + rebuild
-the anchor artifact) — moving the anchor is a user-level decision, never
-an experiment side effect. Tolerance-accepted ships still re-bless
-enrich hashes as usual and must run the holdout tolerance check.
-Validated 2026-07-10: A/A identical on all 43 cases; the two known
-historical artifact classes (16-flip speck cluster on user-z30, 1-px flip
-on a holdout e3 view, both from the 633ad35→ modernization re-bless) are
-correctly caught and escalated.
+- **The test** (`src/perceptual.mjs`) colors the tile as the site would, at
+  default settings and at 10 color cycles, and asks whether it is the same
+  picture, give or take a redraw of its noise. Near the boundary any rounding
+  change gives every pixel a new, equally valid color, so single pixels are not
+  compared there. It fails on dots that stand out, patches, a shifted average
+  color, or changed texture. Limits are in `LIMITS`, calibrated in the LOG.
+- **The reference is fixed** (`src/reference.mjs`): BigInt truth from z33 down,
+  the pinned anchor elsewhere. It is never the build the experiment started
+  from, so accepted differences cannot add up. Moving the anchor is Ross's
+  decision.
+- **A correction may be visible (Ross, 2027-01-01).** The anchor has mistakes.
+  When output looks different from it, the check computes the pixels the two
+  disagree on exactly and judges again, so output that is right passes, and the
+  line says the anchor is wrong there. This works for every exponent, up to
+  100,000 iterations (truth.json); past that, a failure stands.
+- **`note:` lines never fail a run.** They are the old statistical axes
+  (`src/drift.mjs`), and say a difference is more one-sided than rounding
+  explains. A new one on many views usually means a bug in the kernel, so find
+  out why before shipping.
+- **A failure means the change is wrong**, or the gate is. Do not raise a limit
+  to pass an experiment: changing `LIMITS` needs Ross, and a LOG entry that
+  repeats the calibration.
+- **`--exact`** asks for byte-identical output between two builds. Use it for a
+  change that should not touch output at all (a refactor, a build flag): a
+  difference there is news, though not by itself a reason to reject.
+- After a change that alters output passes, re-bless the enrich hashes and
+  accept the insta snapshots it moved, and say so in the LOG.
 
-### Statistical-equivalence tier (rounding-class changes; opt-in via --statistical)
-
-Added 2026-07-10 (user decision; LOG entry of the same date) for changes
-claimed AND LOG-justified as float-rounding-class (hardware FMA,
-reassociation) — the class whose legitimate diff (chaos re-roll on
-long-orbit boundary views: tens of percent of pixels, unbounded per-pixel
-|Δ|, thousands of balanced escaper↔interior flips) can never fit the
-strict budgets:
-
-```sh
-node src/pixel-check.mjs --b <variant> --statistical            # fixed corpus
-node src/validate.mjs --variants a,b --pixel-check --statistical  # holdout
-```
-
-Still anchor-relative (no drift ratchet); a failure is an escalation
-exactly like the strict gate. Budgets committed in anchor.json
-`statisticalBudgets`, axis semantics in `bench/src/tolerance.mjs`:
-flip-direction balance and delta-sign balance (re-rolls are symmetric;
-fills/shifts/scales/band-shifts are one-directional — the sign axis is
-what catches uniform shifts that hide from KS on high-iteration tiles),
-flip-blob bound, calm-region stability (big change needs a chaotic anchor
-neighborhood), central-quantile (p25/50/75 — tails are rank-fragile under
-re-roll churn) + tile/block KS distribution stability, and global/block
-interior-fraction bounds. Calibrated against real FMA diffs (accept) and
-speck/fill/shift/scale/band-shift classes (reject); the FMA ship passed
-43/43 fixed + 80/80 holdout while speck-test and every synthetic
-structural mutation escalate. The production consequence of the first
-ship: the fallback (simd128) lane stays byte-exact — anchor and blessed
-hashes track it — while the relaxed lane's output is bounded by this tier
-against the same pinned anchor.
+**Old verdicts judged on byte-exactness are open again** where the output rule
+was the only thing against them: the list at the top of the backlog. What was
+rejected for speed, or for visible errors, stays rejected.
 
 ## Applying a winner
 
@@ -490,7 +446,7 @@ against the same pinned anchor.
    starts here does not ship without a written justification in LOG.md.
    For algorithmic winners, also pass the holdout gate first:
    `node src/validate.mjs --variants <pre>,<post>` (plus `--pixel-check` if
-   any output diff was accepted) — see "Holdout validation" below.
+   output changed) — see "Holdout validation" below.
 4. Append the entry to `bench/LOG.md` and commit with the numbers: e2e
    deltas (warm and cold), wasm-level geomean delta per pathway, size delta,
    and how to reproduce.
@@ -590,9 +546,9 @@ aggregates: the measured A/A noise floor (2026-07-08) is <=0.1% on every
 aggregate, but at `--samples 3` individual sub-millisecond views can
 false-flag up to ~6% — re-run a suspicious single mover with `--samples 10`
 before believing it. Run
-`--pixel-check` (byte-diffs the two variants' output on the holdout) whenever
-the change has any accepted output diff — artifact classes can hide on view
-shapes the fixed corpus lacks. The fixed corpus stays the fast iteration
+`--pixel-check` (the output gate on the holdout views) whenever the change
+alters output — artifact classes can hide on view shapes the fixed corpus
+lacks. The fixed corpus stays the fast iteration
 target; the holdout is a ship gate, paid once per experiment. Note the
 export's tier skew: the float-exp tier has ~1 real view (already in the
 corpus), so the float-exp holdout is empty — synthetic corpus cases remain
@@ -609,6 +565,46 @@ code change, per-pathway geomean deltas, size delta, verdict. Raw results
 JSONs are gitignored and machine-local; the log is what survives.
 
 ## Experiment backlog (ranked by absolute time on the slowest e2e cases per tier)
+
+The re-test list comes first. The sections after it are grouped by lane, and
+their order says nothing about priority: pick the open item, CPU or GPU, that
+would save the most time.
+
+### First: re-test what was rejected for its output (Ross, 2027-01-01)
+
+Ross asked for the speedups that were rejected for not being pixel perfect to
+be tried again under the new output policy. **Work through this list before
+any other backlog item, whichever lane it is in.** The old LOG entry tells you
+how the idea works; its verdict no longer counts. Each item needs a fresh
+verdict: output by `pixel-check` / `gpu-check` and the holdout, speed by the
+usual protocol. Do not close one because pixels or escape counts changed.
+Cross items off here, with the LOG date, as they get their verdict.
+
+- **R1. Iteration skipping with BLA at z46–z60, on the CPU** (LOG 2026-07-08,
+  `bla_probe` in mandelbrot/src/perturbation_test.rs). At eps 2^-24 it skipped
+  93% of a grid-z47 tile's iterations and ran 7.2x faster than the scalar loop
+  (the SIMD stream kernel is ~1.7x scalar, so expect less); the cusp channel
+  5.5x, dc40277a 3.2x. Rejected for changing escape counts. First run the
+  probe's output through the gate at several eps: that needs no production
+  kernel and decides whether to write one. Also try one jump shared by the
+  whole tile: on that view 99.6% of the steps happen while a 200 px tile is a
+  blob under 0.01 wide (LOG 2027-01-01).
+- **R2. The same on the GPU** (G3 kernel, z46–z60), if R1's output passes. It
+  is already 13–24x faster than wasm there, so measure what is left to save.
+- **R3. Cheaper fills** (LOG 2026-07-10 survey, items 1 and 2, and the fill
+  loosenings): bigger Mariani leaves, sampling fewer border pixels, boundary
+  tracing, solid guessing. They save work on interior-heavy views. Rejected
+  for a few wrong pixels. Filling escaper bands stays out: smooth coloring
+  gives each pixel its own value.
+- **R4. Series approximation** (same survey, item 3): only if R1 passes the gate
+  and its first skipped steps still show in a profile.
+
+Looked at again and still closed, for reasons other than exactness: multiplier
+interior detection (loose, it turned all 10,000 pixels of an escaping tile
+black; tight, it saves nothing), tile mirroring (only millisecond views could
+use it), fast-math flags (they change nothing), the difference-of-squares step
+(39% slower), and plain f32 direct rendering on the GPU (the G3 kernel covers
+those depths).
 
 Items #1 (pf64 lane-refill stream kernel) and #2 (scalar pf64
 periodicity) **shipped 2026-07-08** — see the LOG entry: pf64 geomean
@@ -654,7 +650,10 @@ grid-z48-i48000 e2e −9.7% (new committed grid-regression case); multibrot
 pf64 deliberately stays ungated off the wave driver (scattered interior
 pays wave overhead for nothing).
 
-**SETTLED 2026-07-08 (negative — do not re-run): iteration-skipping at
+**BLA was RE-OPENED 2027-01-01: see R1 above.** Multiplier interior
+detection stays settled. The record of the original verdict:
+
+**SETTLED 2026-07-08 under the byte-exact rule: iteration-skipping at
 real pf64 depths (z47–59).** Both known families fail against the output
 bar; probes are committed as ignored tests in
 mandelbrot/src/perturbation_test.rs (`bla_probe`,
@@ -674,7 +673,7 @@ requires an explicit output-policy decision (perceptual-equivalence gate
 instead of byte-exactness), taken deliberately by the user, not as a side
 effect of an experiment.
 
-### WebGPU lane — the active focus (2026-11-12 directive)
+### WebGPU lane
 
 Ranked by the absolute time each could save on the slowest e2e cases,
 prerequisites first. These ship incrementally under the "WebGPU lane"
@@ -737,9 +736,8 @@ policy above. Replace these estimates with measurements as items run.
   past the anchor/truth crossover, judge GPU output against BigInt truth
   (LOG directive of that date). **Built 2026-11-18 (LOG):** `gpu-check
   --reference auto` uses the anchor tier at spacing above 2^-37.5 and, at
-  or below it (z ≥ 33 at 200 px), truth for every pixel with the same
-  statistical tier and budgets (truth.json; extra absolute budgets report
-  only, with the evidence logged). The crossover was measured: through
+  or below it (z ≥ 33 at 200 px), truth for every pixel (the verdicts
+  quoted here are the statistical tier's, before 2027-01-01). The crossover was measured: through
   2^-37 the anchor is closer to truth on every view, and from 2^-38 it fails
   against truth on half the views. G3's deep failures were its f32
   multiplier: rounding t = 2Z_hi + (2Z_lo + dz) drops Z_lo the same way for
@@ -799,15 +797,6 @@ policy above. Replace these estimates with measurements as items run.
   6. seven of the eight storage buffers a stage gets by default are in use; a
      ninth needs `requiredLimits`.
 
-  **The truth tier ignores differences nobody can see (Ross, 2026-12-29).**
-  An escaper within truth.json's `invisibleDelta` (1e-4 iterations) of truth
-  counts as equal to it on every axis. That settles the z ≥ 46 sign failures
-  held since 2026-12-10. The size was measured (LOG 2026-12-29): 1e-4 moves
-  the default colors by at most 1 level in 255, while 1e-3 moved them by up
-  to 5, so do not raise it to pass a kernel. The pre-split kernel's bias is
-  still caught. z46–z60 holdouts pass 398/400. The two known failures are
-  marginal sign imbalances, each at one reference position only:
-  hold-z48-5bf80650 (`--far 0`) and hold-z48-9f5669a0 (`--far 3`).
   The pf64-vs-truth question is closed: `parse_decimal` cut a coordinate to
   the bits its digit count implies. Fixed 2026-12-30 (LOG), and the wasm lane
   passes 80/80 z46–z48 holdouts. The anchor predates the fix, so it is still
@@ -820,7 +809,7 @@ policy above. Replace these estimates with measurements as items run.
   readback when `includeValues` is off; only once a profile of G3 shows readback or
   wasm coloring in the profile.
 
-### Direct (f64) wasm tier — fallback lane and regression guard (was the focus under the 2026-07-09 directive)
+### Direct (f64) wasm tier
 
 Item #1 (direct multibrot modernization) **shipped 2026-07-10** — see the
 LOG entry: sqrt drop + `stream_escape_general` (powu-exact SIMD, fused
@@ -963,8 +952,9 @@ work while tiles stream), not from this list.
    +0.6 ms/tile from the Mariani ship); only if whole-set loads ever
    matter in user data.
 
-**Settled negatives are unchanged under the 2026-07-10 tolerance
-policy — do not re-litigate them under the new bar.** BLA fails the
+**Settled under the 2026-07-10 tolerance policy.** That policy was replaced
+on 2027-01-01, so this only records what was found then; BLA and the fill
+loosenings are open again (R1 and R3 above). BLA fails the
 loosened gate as badly as the byte gate (skip-worthy tolerances shift
 boundary escape counts by hundreds–thousands across whole bands) and
 had no headroom at safe tolerances; multiplier interior detection is
@@ -974,7 +964,7 @@ flip-class, escalation-only. Smooth-coloring/post-processing math now
 has a sanctioned lane but stays closed on absolute-time grounds
 (~2.2 ms/tile).
 
-### Deep wasm tiers — regression guards (GPU coverage of these depths is G3/G5 above)
+### Deep wasm tiers (G3 and G5 above cover these depths on the GPU)
 
 - Ultra-deep small-mode cost: at effective zoom ≳ 400 the hybrid's
   ComplexExp phase dominates again (syn-fexp-z500-needle −58% not −85%;

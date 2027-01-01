@@ -4737,6 +4737,10 @@ arithmetic in most stages of the step. Options:
 - (c) a block-level or bootstrap sign test: it does not help, because the
   offset is tile-wide (point 3).
 
+Resolved 2026-12-29 (Ross): option (a), with a floor of 1e-4. See that entry.
+Since 2027-01-01 the sign axis is a note and fails nothing, so branch
+`perf/g3-sign-residuals` is finished with: do not resume it.
+
 **First GPU-on e2e measurement (not a verdict).** The load fell to 3.2 at
 02:15, so `run-e2e --variants main-dist:wasm,main-dist:gpu --filter grid-z4
 --rounds 3` ran on main-dist (b3b0f9a; client and wasm unchanged on main
@@ -5162,3 +5166,127 @@ directions, cancelling, a failing encoder and the recorder fallback. Not tested:
 Safari, Firefox, phones.
 
 The Quality setting is removed; videos are always what was "Standard".
+
+## 2027-01-01 — DIRECTIVE (Ross): output may change as long as nobody can see it; one perceptual gate replaces byte-exactness and both tolerance tiers
+
+**Ross:** "rewrite our performance harness to allow imperceivable differences."
+Harness and policy only; no production code changed.
+
+**The rule.** `pixel-check`, `validate --pixel-check` and `gpu-check` now share
+one verdict (`bench/src/perceptual.mjs`): color the tile as the site does, from
+the reference's values and from the candidate's, and fail only if the pictures
+look different. `--tolerance`, `--statistical` and `--allow-diff` are gone.
+`--exact` still asks for byte-identical output, for changes that should not
+touch it. Three tests, in default colors and at 10 color cycles:
+- specks: pixels off by ΔE > 2.3 and by more than 5x the color spread around
+  them. New and vanished ones may differ in number by max(4, 3√total), and no
+  more than 6 may touch;
+- tint: a 16 or 48 px window's average color moves by ΔE > 1 and by more than 4x
+  what chance explains;
+- texture: a window's color spread changes by more than 50%, and by more than 4x
+  what chance explains.
+
+Specks and texture first had no allowance for chance, and wrongly failed 7 of
+27 GPU tiles the old tier had accepted: a few stray dots had landed elsewhere.
+
+**The reference** (`reference.mjs`) is BigInt truth at z33 and deeper (exponent
+2, up to 100,000 iterations) and the pinned anchor elsewhere, now for wasm
+builds too. It never depends on the baseline, so differences cannot add up. The
+anchor's own coordinate bug (2026-12-30) is avoided by adding zeros to the
+coordinates it is given. Past 2^20 iterations at perturbation depth the anchor
+is wrong (2026-07-20), so that one corpus case is judged against the baseline.
+
+**Accepted** (M1 Pro, one Apple GPU):
+
+| output | views | pass |
+| --- | --- | --- |
+| relaxed-SIMD build, fixed corpus | 44 | 44 |
+| relaxed-SIMD build, fresh holdout (seed perc-1) | 80 | 80 |
+| GPU, fixed corpus | 27 | 27 |
+| GPU, fresh holdout, z0–z32 (seed perc-1) | 40 | 40 |
+| GPU, holdout, z46–z60 (seed 2026-12-29) | 40 | 40 |
+
+**Visible corrections pass.** Ross: "perceivable differences are fine if it's in
+fact more accurate." When a tile looks different from the anchor, the pixels the
+two disagree on are computed exactly (any exponent, up to 100,000 iterations) and
+it is judged again. The case that prompted this is user-z30-f8a50601 (exponent
+6): the pre-2026-07-10 build draws 16 dots that the anchor and today's builds
+fill in as interior (the multibrot Mariani–Silver fill of 2026-07-10). All 16
+really do escape, so that build is right. It failed at first and now passes.
+Today's build passes too, because it matches the anchor: an error the two share
+is not caught.
+
+**Rejected.** That old build and a later one still fail on user-z48-0611aae8 and
+user-z48-3e744c34, which the 2026-12-30 coordinate bug got wrong. Defects planted in the relaxed
+build's corpus tiles, caught / tiles where the defect changed any color:
+
+| defect | caught |
+| --- | --- |
+| values shifted by 1% or 3% of the palette | 33/33 each |
+| smooth coloring lost | 12/12 |
+| half resolution | 31/33 |
+| picture moved by 1 / 3 / 20 px | 17/33, 30/33, 33/33 |
+| filled square of 3 / 5 / 10 / 20 px | 13/21, 19/21, 22/24, 24/26 |
+| iteration budget cut by 10% | 13/21 |
+| 1% / 0.1% of pixels turned to interior | 22/34, 17/33 |
+
+The misses are changes to a few pixels (under 0.4% of the tile, mostly under
+0.1%), or changes inside noise.
+
+**What it no longer catches, by design.** Small one-sided biases, such as a
+shift under 0.1% of the palette; a picture moved by a pixel in a noisy view; and
+most of the error the pre-2026-12-30 coordinate bug caused at z47–z48 (that
+build now fails 2 of 43 corpus cases). The old statistical axes still run and
+print `note:` lines, which never fail a run (`drift.mjs`). They still show a
+hidden bias: the GPU prototype without `split` (the 2026-11-18 multiplier bias)
+passes 25/25 views, with a sign imbalance noted on 15, against 2 with `split`
+(seed 2026-11-25, z46–z60). Extreme palette
+settings (100 cycles, full histogram) can show differences the two judged looks
+do not; nothing but exact output avoids that (2026-12-29).
+
+**Consequences.** A passing output change is no longer held for Ross, in either
+build. Changes to the gate's limits or the anchor still are. Ideas rejected only
+for not being byte-exact are open again, and Ross asked for them to be tried
+again before anything else: items R1–R4 at the top of perf-experiment's backlog,
+BLA first (at eps 2^-24 it ran grid-z47's tile 7.2x faster, 2026-07-08). A probe of 144 points per
+view found how much of the work is done while a whole 200 px tile is still a
+blob under 0.01 wide, the most that one shared jump per tile could skip: z47
+99.6%, z48 79%, z36 70%, z28 54%, z26 19%. Nothing has been built on that yet.
+
+## 2027-01-01 — DIRECTIVE (Ross): the GPU has no priority over the CPU
+
+**Ross:** "GPU should be given no special precedent over CPU." This ends the
+priority part of the 2026-11-12 directive, and the 2026-07-09 direct-tier focus
+it replaced. Items are ranked by the time they would save, whichever lane they
+are in. The rest of the 2026-11-12 directive stands: the GPU's role, its API,
+and how GPU work ships.
+
+## 2027-01-01 — Auto becomes the default renderer on computers (Ross)
+
+**Ross:** "Make Auto default." The setting started on CPU, so a visitor got the
+GPU only by choosing it. Auto draws z46–z60 on the GPU and the rest with wasm.
+Phones still never use the GPU, nor do exports and animations. Still tested on
+one Apple GPU only; other vendors are unproven.
+
+What had to change besides the default (`client/js/state/gpuPreference.ts`):
+- **The saved value.** Every visit saved "cpu", chosen or not, so nobody who
+  had visited would have got the new default. The choice now has a new key and
+  the default is never saved. An old "gpu" is kept; an old "cpu" becomes Auto,
+  including for the few who picked it or whose GPU had failed.
+- **Devices without a usable GPU.** Workers would have tried it, failed, and
+  saved "CPU" for good. A tile that wants the GPU now waits for the page's own
+  check first (asked once, at most 2 s), and phones answer no. Views the CPU
+  draws never ask.
+
+**Checks** (built dist, no `?lane`): 13 of 13 pass. Fresh visit at z47 (GPU) and
+z5 (CPU), no adapter, a phone, an adapter request that never answers, old saved
+"cpu" and "gpu", a chosen CPU across a reload and back to Auto, and four
+injected GPU failures, which all finish on the CPU and stay there on the next
+visit. A GPU that hangs costs its visitor about 15 s, once. verify-e2e 8/8.
+
+lane-check in Auto: z45 and z61 on the CPU, z46, z47 and z60 on the GPU, each
+matching the CPU's picture. **No timing was taken**: the machine was on battery
+at load 25–89, and the run over the heavy views of `gpu-views.json` was stopped
+for the same reason. The kernel is unchanged, so the last numbers stand:
+grid-z48-i800 709 → 476 ms and grid-z47-i50000 48.3 → 3.9 s (2026-12-10, before
+the smaller GPU jobs). Re-time z46–z60 on a quiet machine, light views above all.

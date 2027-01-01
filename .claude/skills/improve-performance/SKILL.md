@@ -1,6 +1,6 @@
 ---
 name: improve-performance
-description: "Make Mandelbrot.site measurably faster, one experiment per run: finish an experiment already in progress, take the top item of the perf-experiment backlog, or, when the backlog is spent, measure where real views spend their time and add new ranked items. Runs the experiment through the perf-experiment harness and gates, ships a winner to main (which deploys) only after it reproduces on a quiet machine, and records every result in bench/LOG.md. Pass 'routine' when a schedule runs it: trade-offs that need Ross are then held, not shipped; run manually, it first puts held items to him."
+description: "Make Mandelbrot.site measurably faster, one experiment per run: finish an experiment already in progress, take the best open item of the perf-experiment backlog, CPU or GPU alike, or, when the backlog is spent, measure where real views spend their time and add new ranked items. Runs the experiment through the perf-experiment harness and gates, ships a winner to main (which deploys) only after it reproduces on a quiet machine, and records every result in bench/LOG.md. Pass 'routine' when a schedule runs it: trade-offs that need Ross are then held, not shipped; run manually, it first puts held items to him."
 argument-hint: "'routine' when run by a schedule; otherwise an optional focus, e.g. 'gpu', 'direct tier only', 'discovery', or a backlog item"
 user-invocable: true
 disable-model-invocation: false
@@ -33,10 +33,12 @@ In routine mode, edit perf-experiment's backlog and its statements of fact only;
 a gate, a threshold or an output policy there.
 
 The goal is less wall-clock time waiting for tiles on real views, weighted by absolute time
-saved on the slowest cases in each pathway tier, as perf-experiment describes. Its standing
-focus directive (since 2026-11-12: the WebGPU lane first, the wasm lanes as fallback and
-regression guards) and every verdict it or the LOG marks settled stay in force. Re-open a settled question only when a criterion it was
-judged on has changed, and say which.
+saved on the slowest cases in each pathway tier, as perf-experiment describes. **CPU and GPU work
+compete on equal terms (Ross, 2027-01-01)**: neither lane has priority, only the time an item would
+save. Every verdict perf-experiment or the LOG marks settled stays in force. Re-open a settled question only when a criterion it was
+judged on has changed, and say which. **One has (Ross, 2027-01-01): output no longer has to be
+pixel perfect.** The ideas rejected for that are open again, as items R1–R4 at the top of
+perf-experiment's backlog, and they come before the rest of it.
 
 ## Mode: manual or routine
 
@@ -72,9 +74,10 @@ not ship them:
 - a regression on any case beyond the significance threshold, accepted as the price of a win
   elsewhere (perf-experiment calls these taxes, and wants each argued in the log; Ross decides
   whether one is worth paying);
-- any change to rendered output: an output diff in either build, a move onto the tolerance or
-  statistical tier, re-blessing the anchor or the enrich hashes, or accepting changed
-  snapshots (`cargo insta accept` or `npm run test:update-snapshots`);
+- a change to rendered output that someone could see: one that fails the output gate (perf-experiment,
+  "Output policy"), which passes visible corrections. A change that passes it is not held (Ross, 2027-01-01), and may re-bless the
+  enrich hashes and accept the snapshots it moved;
+- any change to that gate's limits, the anchor or its pin;
 - a new wasm feature, a raised browser floor, or anything else that changes which browsers get
   which build;
 - a change a past commit or LOG entry made deliberately for a reason other than speed (the
@@ -90,19 +93,15 @@ browser-coverage bullets above:
 - changing the GPU code behind the setting;
 - widening which views or browsers the setting covers, where the GPU also wins end to end;
 - moving a measured precision cutoff;
-- GPU output that passes the statistical tier against the pinned anchor, or, past the
-  anchor/truth crossover, the truth tier against sampled BigInt truth (Ross, 2026-11-17: see
-  that LOG directive, including which budgets it pre-approves).
+- GPU output that passes the output gate (`gpu-check`).
 
 Each one ships in routine mode like any other winner, provided it passes the "GPU ship gates"
 in step 4 and the two-lane deploy check in step 6. Still held:
 
-- turning the GPU on by default, on phones, or for exports and animations, and racing or
-  splitting tiles between GPU and CPU (it is an opt-in setting: Ross, issue #58);
+- turning the GPU on for phones, exports or animations, and racing or splitting tiles between GPU
+  and CPU. (On computers the "Renderer" setting defaults to Auto: Ross, 2027-01-01);
 - a tax, which includes any slowdown with the renderer on CPU;
 - a new dependency, `@webgpu/types` included;
-- any change to the anchor, its pin or the statistical budgets;
-- any change to the wasm fallback lane's output;
 - a GPU API other than WebGPU, or removing the wasm fallback for any browser;
 - anything the "Held for Ross" list covers that is not GPU-lane work.
 
@@ -175,9 +174,12 @@ Take the first that applies:
    inconclusive with what is known, and say what would justify re-opening it. Runs that found
    the machine busy do not count toward the three; keep the count in its LOG entry.
 2. **An item Ross approved in step 0.**
-3. **The top open item of the perf-experiment backlog**, after reconciliation, under the focus
-   directive.
-4. **Discovery, when the backlog has nothing worth running.** Find the next win from evidence,
+3. **The re-test list at the top of the perf-experiment backlog** (R1–R4), in order, until each
+   item has a new verdict. Ross asked for these to be tried again, so an old LOG verdict is no
+   reason to skip one.
+4. **The open item in the rest of the backlog that would save the most time**, CPU or GPU, after
+   reconciliation. The backlog is grouped by lane, so compare across its sections.
+5. **Discovery, when the backlog has nothing worth running.** Find the next win from evidence,
    not from memory:
    - run the e2e suite on current `main` on a quiet machine, and rank cases by absolute time
      within each tier, as perf-experiment says;
@@ -276,10 +278,9 @@ ships, because users will not file a bug for a blank or wrong tile, they just le
 - the fallback works: under each injected failure (`lane-check --gpu-fail` with every mode it
   lists), every tile still renders, with no page error. When the GPU itself stops, rather than
   one tile failing, the setting must also go to CPU;
-- GPU output for every view class the change turns on passes the statistical tier against
-  the pinned anchor (shallower than the anchor/truth crossover) or the truth tier (past it),
-  on the fixed corpus and the holdout;
-- the views the lane does not cover give byte-identical output and unchanged speed, compared
+- GPU output for every view class the change turns on passes the output gate (`gpu-check`) on the
+  fixed corpus and the holdout;
+- the views the lane does not cover look the same and run at unchanged speed, compared
   against the merge-base baseline (no regression beyond the significance threshold);
 - the adversarial reviewer also checks the lane's routing (which requests go to the GPU),
   device loss, buffer lifetimes and leaks across many tiles, and cancellation while GPU
@@ -319,11 +320,11 @@ LOG-only push, so check after each one:
 3. Confirm every `.wasm` file the new service worker lists returns 200, then run the smoke test
    again.
 
-Every smoke test in these steps runs three times, and all must pass: as is (the renderer is CPU
-by default), with `--no-gpu` (no adapter), and with `--use-gpu --expect-lane gpu` on a
-covered view, which confirms the deployed GPU renderer is drawing tiles:
+Every smoke test in these steps runs three times, and all must pass: as is, with `--no-gpu` (no
+adapter), and with `--expect-lane gpu` on a deep view, which confirms that the deployed site draws
+it on the GPU by default (the Auto renderer):
 `'https://mandelbrot.site/?re=-1.7723767931915395&im=0.00439357468238466&z=47&i=800'`. That last
-run fails on a deploy from before 2026-12-30, which had no such setting.
+run fails on a deploy from before Auto became the default (2027-01-01).
 
 Revert only on evidence that this push broke the site: a smoke test (either lane) passed before
 the push and fails after it, on a ship. Then revert the commit on `main` and push the revert. That is in

@@ -181,22 +181,11 @@ window.benchReady = (async () => {
     };
   };
 
-  // Tolerance-gate primitive: renders through get_mandelbrot_tile_precise
-  // with include_values and returns the raw Float32Array values buffer
-  // (smoothed escape iterations; Infinity for interior pixels) as base64.
-  // The tolerance gate diffs these semantic values, not RGBA bytes, so a
-  // palette change can never mask or fake an output change.
-  window.getValues = (variantIndex, args) => {
-    const tile = variants[variantIndex].get_mandelbrot_tile_precise(
-      ...args,
-      true,
-    );
-    const values = tile.values;
-    tile.free();
+  const toBase64 = (array) => {
     const bytes = new Uint8Array(
-      values.buffer,
-      values.byteOffset,
-      values.byteLength,
+      array.buffer,
+      array.byteOffset,
+      array.byteLength,
     );
     let binary = "";
     const chunkSize = 0x8000;
@@ -206,17 +195,32 @@ window.benchReady = (async () => {
     return btoa(binary);
   };
 
-  window.recolorVariant = (variantIndex, values, coloring) =>
-    variants[variantIndex].recolor_tile(values, coloring);
+  // A tile's raw escape values (Float32, smoothed iterations; Infinity for
+  // interior pixels) as base64.
+  window.getValues = (variantIndex, args) => {
+    const tile = variants[variantIndex].get_mandelbrot_tile_precise(
+      ...args,
+      true,
+    );
+    const values = tile.values;
+    tile.free();
+    return toBase64(values);
+  };
+
+  // Colors a tile's escape values (base64 in, RGBA base64 out).
+  window.recolorBase64 = (variantIndex, values, coloring) => {
+    const bytes = Uint8Array.from(atob(values), (c) => c.charCodeAt(0));
+    return toBase64(
+      variants[variantIndex].recolor_tile(
+        new Float32Array(bytes.buffer),
+        coloring,
+      ),
+    );
+  };
 
   window.getTile = (variantIndex, args) => {
     const data = variants[variantIndex].get_mandelbrot_image_precise(...args);
-    let binary = "";
-    const chunkSize = 0x8000;
-    for (let i = 0; i < data.length; i += chunkSize) {
-      binary += String.fromCharCode(...data.subarray(i, i + chunkSize));
-    }
-    return btoa(binary);
+    return toBase64(data);
   };
 
   return true;
