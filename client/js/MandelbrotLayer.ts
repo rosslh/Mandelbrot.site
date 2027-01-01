@@ -10,6 +10,7 @@ import {
 } from "./protocol";
 import { coloringOptions, supersamplingFactor } from "./config";
 import { drawTierOverlay } from "./tierOverlay";
+import { isGpuAvailable } from "./state/gpuPreference";
 
 type Done = (error: null, tile: HTMLCanvasElement) => void;
 
@@ -162,14 +163,14 @@ class MandelbrotLayer extends L.GridLayer {
     );
   }
 
-  /** Renders a tile on the GPU if the settings ask for it, or else, and on
-   * any GPU failure, with wasm. */
+  /** Renders a tile on the GPU if the settings ask for it and the device has
+   * a usable one, or else, and on any GPU failure, with wasm. */
   private async renderTile(
     workerTask: TaskThread,
     payload: TileRenderPayload,
   ): Promise<MandelbrotResponse> {
     const gpu = this._map.gpuRequest(payload);
-    if (gpu) {
+    if (gpu && (await isGpuAvailable())) {
       try {
         return (await workerTask({
           type: "calculate",

@@ -111,7 +111,7 @@ export const defaultConfig: MandelbrotConfig = {
   colorSpace: 2,
   reverseColors: false,
   supersampling: "layout",
-  renderer: "cpu",
+  renderer: "auto",
   showTierOverlay: false,
   smoothColoring: true,
   coloringMethod: "standard",
