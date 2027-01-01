@@ -1,7 +1,8 @@
 import type MandelbrotMap from "./MandelbrotMap";
 import type { TilePosition } from "./MandelbrotMap";
 import { coloringOptions } from "./config";
-import type { KeyframeTile } from "./keyframes";
+import type { LayerTile } from "./frameLayers";
+import { widestDensity } from "./layerTile";
 import {
   CalculateRequest,
   ColoringOptions,
@@ -9,8 +10,8 @@ import {
   DistanceEstimateResponse,
   FrameColoring,
   JuliaRequest,
-  KeyframeTileRequest,
-  KeyframeTileResponse,
+  LayerTileRequest,
+  LayerTileResponse,
   MandelbrotResponse,
   NucleusRequest,
   NucleusResponse,
@@ -329,19 +330,17 @@ class RegionRenderer {
     )) as MandelbrotResponse;
   }
 
-  /** Renders one tile of an animation keyframe and returns the RGB bytes of
-   * the frame pieces it covers (see keyframes.ts). `pixelRatio` is how many
-   * samples span one displayed pixel at the keyframe's zoom. */
-  async renderKeyframeTile(
+  /** Renders one tile of an animation's layers and returns the RGBA bytes of
+   * the frame pieces it covers (see frameLayers.ts). */
+  async renderLayerTile(
     bounds: TileRect,
-    tile: KeyframeTile,
+    tile: LayerTile,
     colorings: FrameColoring[],
     frameWidth: number,
     frameHeight: number,
-    pixelRatio: number,
-  ): Promise<KeyframeTileResponse> {
-    const request: KeyframeTileRequest = {
-      type: "keyframeTile",
+  ): Promise<LayerTileResponse> {
+    const request: LayerTileRequest = {
+      type: "layerTile",
       payload: {
         render: {
           ...this.buildPayload(
@@ -360,7 +359,7 @@ class RegionRenderer {
               saturateAmount: 0,
               lightenAmount: 0,
             },
-            pixelRatio,
+            this.viewPixelRatio(frameWidth, frameHeight) * widestDensity(tile),
           ),
           includeImage: false,
         },
@@ -373,7 +372,7 @@ class RegionRenderer {
 
     return (await this.map.pool.queue((workerTask) =>
       workerTask(request),
-    )) as KeyframeTileResponse;
+    )) as LayerTileResponse;
   }
 
   /** Re-applies a palette to previously rendered escape values, returning the

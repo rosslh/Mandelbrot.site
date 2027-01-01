@@ -1,6 +1,6 @@
 //! Turns a zoom animation's samples into indices into a color table, and
 //! averages them down to output pixels: the loops of
-//! `client/js/keyframeTile.ts` that visit every sample, the second one once per
+//! `client/js/layerTile.ts` that visit every sample, the second one once per
 //! video frame the sample appears in.
 
 use wasm_bindgen::prelude::*;
@@ -64,6 +64,23 @@ fn average_row(row: &[u16], table: &[Color], across: &AxisFilter, output: &mut [
     }
 }
 
+// Steps in the table that converts linear light to sRGB bytes.
+const FROM_LINEAR_STEPS: usize = 16384;
+
+thread_local! {
+    static FROM_LINEAR: Vec<u8> = (0..=FROM_LINEAR_STEPS)
+        .map(|step| {
+            let linear = step as f64 / FROM_LINEAR_STEPS as f64;
+            let encoded = if linear <= 0.003_130_8 {
+                linear * 12.92
+            } else {
+                1.055 * linear.powf(1.0 / 2.4) - 0.055
+            };
+            (encoded * 255.0).round() as u8
+        })
+        .collect();
+}
+
 // Segments per doubling in the lookup below, as a power of two: about as fine
 // as the entries of a table spanning a few hundred iterations.
 const SEGMENT_BITS: u32 = 12;
@@ -119,7 +136,7 @@ fn index_logarithmically(values: &[f32], lowest: f32, log_span: f64, size: usize
         .collect()
 }
 
-/// A keyframe tile's samples, as indices into a color table. Kept on the wasm
+/// A layer tile's samples, as indices into a color table. Kept on the wasm
 /// side because they are read again for every frame the tile appears in.
 #[wasm_bindgen]
 pub struct IndexedSamples {
@@ -190,9 +207,10 @@ impl IndexedSamples {
         self.entry_values.clone()
     }
 
-    /// The average color of every output pixel, row by row. `table` holds four
-    /// floats per color, and so does the result. Each axis has a first sample
-    /// per output pixel and an equal number of weights for each.
+    /// The average color of every output pixel, row by row, as RGBA bytes.
+    /// `table` holds a linear-light color for every entry, as four floats. Each
+    /// axis has a first sample per output pixel and an equal number of weights
+    /// for each.
     pub fn average(
         &self,
         table: &[f32],
@@ -200,7 +218,7 @@ impl IndexedSamples {
         across_weights: &[f32],
         down_starts: &[u32],
         down_weights: &[f32],
-    ) -> Vec<f32> {
+    ) -> Vec<u8> {
         let (table, _): (&[Color], _) = table.as_chunks();
         let across = AxisFilter::new(across_starts, across_weights);
         let down = AxisFilter::new(down_starts, down_weights);
@@ -211,24 +229,36 @@ impl IndexedSamples {
         let mut slots = vec![(usize::MAX, vec![[0.0; 4]; width]); down.taps];
         let mut output = Vec::with_capacity(width * down.starts.len() * 4);
         let mut pixels: Vec<Color> = vec![[0.0; 4]; width];
-        for (start, weights) in down.pixels() {
-            pixels.fill([0.0; 4]);
-            for (row, &weight) in (start..).zip(weights) {
-                if weight == 0.0 {
-                    continue;
+        FROM_LINEAR.with(|from_linear| {
+            let from_linear: &[u8; FROM_LINEAR_STEPS + 1] =
+                from_linear.as_slice().try_into().expect("the table's size");
+            let byte = |linear: f32| {
+                let step = (linear * FROM_LINEAR_STEPS as f32 + 0.5) as usize;
+                from_linear[step.min(FROM_LINEAR_STEPS)]
+            };
+            for (start, weights) in down.pixels() {
+                pixels.fill([0.0; 4]);
+                for (row, &weight) in (start..).zip(weights) {
+                    if weight == 0.0 {
+                        continue;
+                    }
+                    let (slot_row, sums) = &mut slots[row % down.taps];
+                    if *slot_row != row {
+                        *slot_row = row;
+                        let samples = &self.indices[row * self.columns..][..self.columns];
+                        average_row(samples, table, &across, sums);
+                    }
+                    for (pixel, sum) in pixels.iter_mut().zip(sums.iter()) {
+                        add_scaled(pixel, sum, weight);
+                    }
                 }
-                let (slot_row, sums) = &mut slots[row % down.taps];
-                if *slot_row != row {
-                    *slot_row = row;
-                    let samples = &self.indices[row * self.columns..][..self.columns];
-                    average_row(samples, table, &across, sums);
-                }
-                for (pixel, sum) in pixels.iter_mut().zip(sums.iter()) {
-                    add_scaled(pixel, sum, weight);
-                }
+                output.extend(
+                    pixels.iter().flat_map(|&[red, green, blue, _]| {
+                        [byte(red), byte(green), byte(blue), 255]
+                    }),
+                );
             }
-            output.extend(pixels.iter().flatten());
-        }
+        });
         output
     }
 }
@@ -285,10 +315,21 @@ mod tests {
         assert_eq!(indices(&[0.0, 0.52, 1.0, inf], true), [0, 5, 10, 11]);
     }
 
-    /// Entry `i` is red `i`, green `10 i`, blue `100 i`.
+    fn to_byte(linear: f32) -> u8 {
+        let encoded = if linear <= 0.003_130_8 {
+            linear * 12.92
+        } else {
+            1.055 * linear.powf(1.0 / 2.4) - 0.055
+        };
+        (encoded * 255.0).round() as u8
+    }
+
+    /// Entry `i` of `size` has red `i`, green half of that and no blue, scaled
+    /// to 0..1.
     fn table(size: usize) -> Vec<f32> {
         (0..size)
-            .flat_map(|i| [i as f32, 10.0 * i as f32, 100.0 * i as f32, 0.0])
+            .map(|i| i as f32 / (size - 1) as f32)
+            .flat_map(|red| [red, red / 2.0, 0.0, 0.0])
             .collect()
     }
 
@@ -297,17 +338,29 @@ mod tests {
         // 4x2 samples into 2x1 pixels.
         let samples = indexed(vec![0, 1, 2, 3, 4, 5, 6, 7], 4);
         let average = samples.average(&table(8), &[0, 2], &[0.5; 4], &[0], &[0.5; 2]);
-        assert_eq!(average, [2.5, 25.0, 250.0, 0.0, 4.5, 45.0, 450.0, 0.0]);
+        let pixel = |entry: f32| [to_byte(entry / 7.0), to_byte(entry / 14.0), 0, 255];
+        assert_eq!(average, [pixel(2.5), pixel(4.5)].concat());
+    }
+
+    #[test]
+    fn converts_the_extremes_to_bytes() {
+        let samples = indexed(vec![0, 1], 2);
+        // Rounding can leave a sum just above 1.
+        let colors = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0001, 1.0, 0.0];
+        let average = samples.average(&colors, &[0, 1], &[1.0; 2], &[0], &[1.0]);
+        assert_eq!(average, [0, 0, 0, 255, 255, 255, 255, 255]);
     }
 
     #[test]
     fn matches_a_direct_weighted_sum() {
         // Fractional weights and an odd number of taps, with sample rows
         // shared between output rows.
-        let (columns, rows) = (8, 6);
+        let (columns, rows) = (10, 6);
         let indices: Vec<u16> = (0..columns * rows).map(|i| (i * 7 % 13) as u16).collect();
         let across_starts = [0, 2, 5];
-        let across = [0.4, 0.4, 0.2, 0.2, 0.4, 0.4, 0.1, 0.4, 0.5];
+        let across = [
+            0.2, 0.2, 0.2, 0.2, 0.2, 0.1, 0.2, 0.3, 0.2, 0.2, 0.1, 0.3, 0.3, 0.3, 0.0,
+        ];
         let down_starts = [0, 2, 3];
         let down = [0.5, 0.25, 0.25, 0.25, 0.5, 0.25, 0.6, 0.4, 0.0];
         let average = indexed(indices.clone(), columns).average(
@@ -321,16 +374,15 @@ mod tests {
             for x in 0..3 {
                 let mut expected = 0.0;
                 for j in 0..3 {
-                    for i in 0..3 {
+                    for i in 0..5 {
                         let row = down_starts[y] as usize + j;
                         let column = across_starts[x] as usize + i;
                         expected += down[y * 3 + j]
-                            * across[x * 3 + i]
+                            * across[x * 5 + i]
                             * f32::from(indices[row * columns + column]);
                     }
                 }
-                let red = average[(y * 3 + x) * 4];
-                assert!((red - expected).abs() < 1e-5, "{red} vs {expected}");
+                assert_eq!(average[(y * 3 + x) * 4], to_byte(expected / 12.0));
             }
         }
     }

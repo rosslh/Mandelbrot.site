@@ -40,6 +40,11 @@ lane (Chrome `--disable-gpu`), and `--allow-no-gpu` times anyway.
 the CPU and fails if a tile was lost or the pictures differ in structure.
 Its header lists the options.
 
+`src/animation-check.mjs` generates zoom animations with one or more
+`build-dist.mjs` artifacts and reports the time each takes, and how much its
+frames flicker compared with a heavily oversampled reference. Run it for any
+change to the animation renderer.
+
 ## Corpus
 
 [`corpus/corpus.json`](corpus/corpus.json) holds the cases: synthetic views

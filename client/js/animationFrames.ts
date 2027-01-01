@@ -1,8 +1,9 @@
 // Pure geometry for zoom-animation frames (issue #13). Given a target view (the
 // tile-space rectangle currently on screen) and an animation spec, this
 // produces the zoom of every frame and the `TileRect` the video shows at any
-// zoom. keyframes.ts decides which of those views are rendered. It is deliberately free of any DOM or map coupling so
-// the interpolation math can be exercised by a standalone harness.
+// zoom. frameLayers.ts decides what is rendered to fill those views. It is
+// deliberately free of any DOM or map coupling so the interpolation
+// math can be exercised by a standalone harness.
 //
 // The zoom is exponential (linear in log-magnification): each frame multiplies
 // the magnification by a constant factor, which is what reads as a smooth,
@@ -15,7 +16,6 @@
 // wasm pick the precision tier appropriate to each frame's depth from the
 // frame's `zoom` field and the shared `zoomOffset`.
 
-import type { AnimationQuality } from "./keyframes";
 import type { TileRect } from "./protocol";
 
 export type AnimationKind = "in" | "out";
@@ -29,7 +29,6 @@ export type AnimationColors = "steady" | "adaptive";
 export type AnimationSpec = {
   kind: AnimationKind;
   colors: AnimationColors;
-  quality: AnimationQuality;
   width: number;
   height: number;
   durationSeconds: number;

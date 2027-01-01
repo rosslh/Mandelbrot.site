@@ -29,20 +29,21 @@ Baseline: old production config (`opt-level=s`, lto=true, codegen-units=1,
 `wasm-opt -Oz`), 240.2 KiB. Deltas are overall geomean vs that baseline;
 negative = faster.
 
-| variant | flags | direct | pf64 | float-exp | overall | size |
-|---|---|---|---|---|---|---|
-| opt3 | `--opt-level 3 --wasm-opt "-O3 ..."` | −0.1% | −1.3% | −0.3% | −0.7% | +10.7% |
-| o3only | `--wasm-opt "-O3 ..."` | −0.2% | −0.5% | +0.3% | −0.3% | +1.5% |
-| opt2 | `--opt-level 2 --wasm-opt "-O3 ..."` | −0.1% | −1.5% | −0.2% | −0.7% | +10.2% |
-| opt3-simd | opt3 + `+simd128` + `--enable-simd` | −0.0% | −1.4% | **−9.7%** | −2.2% | +12.8% |
-| simd-oz | `+simd128` at opt-level s / -Oz | +0.1% | +0.0% | −0.3% | −0.0% | −1.1% |
-| opt2-simd | `+simd128` at opt-level 2 / -O3 | −0.6% | −1.2% | −0.6% | −0.9% | +12.1% |
-| opt3-simd-oz | opt3+simd, wasm-opt -Oz | +0.7% | −1.1% | −9.8% | −1.8% | +12.0% |
+| variant      | flags                                | direct | pf64  | float-exp | overall | size   |
+| ------------ | ------------------------------------ | ------ | ----- | --------- | ------- | ------ |
+| opt3         | `--opt-level 3 --wasm-opt "-O3 ..."` | −0.1%  | −1.3% | −0.3%     | −0.7%   | +10.7% |
+| o3only       | `--wasm-opt "-O3 ..."`               | −0.2%  | −0.5% | +0.3%     | −0.3%   | +1.5%  |
+| opt2         | `--opt-level 2 --wasm-opt "-O3 ..."` | −0.1%  | −1.5% | −0.2%     | −0.7%   | +10.2% |
+| opt3-simd    | opt3 + `+simd128` + `--enable-simd`  | −0.0%  | −1.4% | **−9.7%** | −2.2%   | +12.8% |
+| simd-oz      | `+simd128` at opt-level s / -Oz      | +0.1%  | +0.0% | −0.3%     | −0.0%   | −1.1%  |
+| opt2-simd    | `+simd128` at opt-level 2 / -O3      | −0.6%  | −1.2% | −0.6%     | −0.9%   | +12.1% |
+| opt3-simd-oz | opt3+simd, wasm-opt -Oz              | +0.7%  | −1.1% | −9.8%     | −1.8%   | +12.0% |
 
 Also slow (`--opt-level 1 --no-wasm-opt`): +0.2% overall — rustc opt levels
 1/2/3/s are near-indistinguishable once V8 compiles the wasm.
 
 **Conclusions:**
+
 - The flag space without SIMD is exhausted: everything within ±1%.
 - simd128 only pays off at `opt-level 3` (LLVM autovectorization threshold);
   the win is concentrated in the float-exp (ComplexExp) loops.
@@ -81,14 +82,14 @@ lane keeps iterating:
 - Scalar fallbacks: exponent != 2, float-exp pathway, non-wasm targets,
   trailing odd pixel.
 
-Full 35-case corpus, 10 samples (results/*baseline_simd-pair.json):
+Full 35-case corpus, 10 samples (results/\*baseline_simd-pair.json):
 
-| pathway | geomean | notes |
-|---|---|---|
-| direct | **−22.2%** | up to −38% on iteration-heavy tiles; interior/multibrot flat |
-| perturbation-f64 | **−9.5%** | −7 to −13% warm and cold; multibrot flat |
-| float-exp | −0.3% | untouched, as expected |
-| overall | **−13.7%** | |
+| pathway          | geomean    | notes                                                        |
+| ---------------- | ---------- | ------------------------------------------------------------ |
+| direct           | **−22.2%** | up to −38% on iteration-heavy tiles; interior/multibrot flat |
+| perturbation-f64 | **−9.5%**  | −7 to −13% warm and cold; multibrot flat                     |
+| float-exp        | −0.3%      | untouched, as expected                                       |
+| overall          | **−13.7%** |                                                              |
 
 Size: bench artifact 271.0 → 275.4 KiB (+1.6%); production wasm
 272.1 → 276.5 KiB. Correctness: lane arithmetic is IEEE-identical to the
@@ -117,12 +118,12 @@ shipped flags (2210aea, 271.0 KiB); `head` = shipped SIMD pairing + flags
 (275.4 KiB). 1 cold + 1 warmup + 3 measured grid passes, interleaved;
 per-tile hashes deterministic.
 
-| case | pathway | old | head | head vs old |
-|---|---|---|---|---|
-| grid-z36-i51200-report (reported URL) | direct | 43435 ms | 26655 ms | **−38.6%** (cold −36.9%) |
-| grid-z46-i6400 | direct | 8003 ms | 5322 ms | −33.5% |
-| grid-z20-i1600 | direct | 3842 ms | 2615 ms | −31.9% |
-| grid-z48-i20000 | perturbation-f64 | 18352 ms | 16779 ms | −8.6% |
+| case                                  | pathway          | old      | head     | head vs old              |
+| ------------------------------------- | ---------------- | -------- | -------- | ------------------------ |
+| grid-z36-i51200-report (reported URL) | direct           | 43435 ms | 26655 ms | **−38.6%** (cold −36.9%) |
+| grid-z46-i6400                        | direct           | 8003 ms  | 5322 ms  | −33.5%                   |
+| grid-z20-i1600                        | direct           | 3842 ms  | 2615 ms  | −31.9%                   |
+| grid-z48-i20000                       | perturbation-f64 | 18352 ms | 16779 ms | −8.6%                    |
 
 baseline vs old: −0.5% geomean (flags alone are neutral outside float-exp,
 as expected). head vs old geomean: −29.0%. No single tile regressed —
@@ -146,12 +147,12 @@ makespan (first dispatch → last tile done); summed per-tile wasm time
 kept as secondary. 1 cold + 1 warmup + 5 measured passes
 (results/grid-wallclock-old_baseline_head.json).
 
-| case | old wall | head wall | head vs old | cold |
-|---|---|---|---|---|
-| grid-z36-i51200-report | 8722 ms | 5350 ms | **−38.7%** | **+24.6%** (see below) |
-| grid-z46-i6400 | 1421 ms | 943 ms | −33.6% | −33.8% |
-| grid-z20-i1600 | 728 ms | 494 ms | −32.2% | −32.0% |
-| grid-z48-i20000 | 3436 ms | 3094 ms | −10.0% | −10.2% |
+| case                   | old wall | head wall | head vs old | cold                   |
+| ---------------------- | -------- | --------- | ----------- | ---------------------- |
+| grid-z36-i51200-report | 8722 ms  | 5350 ms   | **−38.7%**  | **+24.6%** (see below) |
+| grid-z46-i6400         | 1421 ms  | 943 ms    | −33.6%      | −33.8%                 |
+| grid-z20-i1600         | 728 ms   | 494 ms    | −32.2%      | −32.0%                 |
+| grid-z48-i20000        | 3436 ms  | 3094 ms   | −10.0%      | −10.2%                 |
 
 Wall-clock deltas match the sequential CPU-sum deltas within ~1 point
 (overall geomean −29.4% vs −29.0%): 7-way contention inflates per-tile
@@ -189,12 +190,12 @@ dedicated-worker requests and stalls the threads pool — block at DNS level.
 E2E old (b47adc6 full build) vs head (11b3447 full build), 5 rounds
 (results/e2e-regression-old_head.json):
 
-| case | old | head | delta | cold |
-|---|---|---|---|---|
-| grid-z36-i51200-report | 8827 ms | 10573 ms | **+19.8%** | +9.4% |
-| grid-z46-i6400 | 1704 ms | 1508 ms | −11.5% | −12.5% |
-| grid-z20-i1600 | 1068 ms | 982 ms | −8.1% | −7.0% |
-| grid-z48-i20000 | 3478 ms | 3323 ms | −4.5% | −2.1% |
+| case                   | old     | head     | delta      | cold   |
+| ---------------------- | ------- | -------- | ---------- | ------ |
+| grid-z36-i51200-report | 8827 ms | 10573 ms | **+19.8%** | +9.4%  |
+| grid-z46-i6400         | 1704 ms | 1508 ms  | −11.5%     | −12.5% |
+| grid-z20-i1600         | 1068 ms | 982 ms   | −8.1%      | −7.0%  |
+| grid-z48-i20000        | 3478 ms | 3323 ms  | −4.5%      | −2.1%  |
 
 **The user-reported regression at z36/i51200 is real end-to-end** (+15–20%
 across runs, high round-to-round variance ±100–400 ms) even though the same
@@ -202,10 +203,10 @@ build is −38.7% on tiered-up wasm (grid runner). Decomposition
 (results/e2e-z36-pool-decomposition.json) with a head build whose pool cap
 is reverted (8 workers instead of 7):
 
-| variant | z36 median |
-|---|---|
-| old (8 workers, scalar wasm) | 8871 ms |
-| head (7 workers, paired-SIMD wasm) | 10185 ms (+14.8%) |
+| variant                                     | z36 median        |
+| ------------------------------------------- | ----------------- |
+| old (8 workers, scalar wasm)                | 8871 ms           |
+| head (7 workers, paired-SIMD wasm)          | 10185 ms (+14.8%) |
 | head-fullpool (8 workers, paired-SIMD wasm) | 11007 ms (+24.1%) |
 
 So the pool cap is NOT the cause — the 8th worker makes it worse. The
@@ -255,7 +256,7 @@ copy), 5 rounds (results/e2e-replication-old_reverted_AA.json).
   +1.4–1.8% overall geomean. The −9.6% wasm-level float-exp win shrinks
   to −3.4–3.7% e2e (z259), because deep-zoom page loads are dominated by
   per-worker reference-orbit computation, not delta loops (z259 grid:
-  ~15.5 s). z46/z48 show +5.7%* — but this is a complete-build
+  ~15.5 s). z46/z48 show +5.7%\* — but this is a complete-build
   comparison: reverted also carries the pool cap (7 vs 8 workers), which
   costs throughput-bound mid-weight grids ~5% while helping the
   compile-contended z36 case. Verdict: the flag change is roughly e2e
@@ -282,16 +283,17 @@ before the user's first tiles render.
 Full 2x2 matrix (pairing x warmup), one session, 5 rounds
 (results/e2e-matrix-pairing-x-warmup.json), deltas vs old:
 
-| case | reverted | reverted-warm | pair-warm |
-|---|---|---|---|
-| z36 i51200 | −2.4% | −2.2% | **−38.1%** (cold −39.6%) |
-| z46 i6400 | +5.7%* | +6.2%* | **−19.6%** |
-| z20 i1600 | +2.0% | +3.0% | **−14.9%** |
-| z48 i20000 | +5.7%* | +5.9%* | −2.5% |
-| z259 i1600 | −3.7%* | −3.5%* | −3.4%* |
-| overall | +1.4% | +1.8% | **−16.8%** |
+| case       | reverted | reverted-warm | pair-warm                |
+| ---------- | -------- | ------------- | ------------------------ |
+| z36 i51200 | −2.4%    | −2.2%         | **−38.1%** (cold −39.6%) |
+| z46 i6400  | +5.7%\*  | +6.2%\*       | **−19.6%**               |
+| z20 i1600  | +2.0%    | +3.0%         | **−14.9%**               |
+| z48 i20000 | +5.7%\*  | +5.9%\*       | −2.5%                    |
+| z259 i1600 | −3.7%\*  | −3.5%\*       | −3.4%\*                  |
+| overall    | +1.4%    | +1.8%         | **−16.8%**               |
 
 Conclusions:
+
 - **Warmup alone does nothing** (reverted-warm ≡ reverted within noise):
   the scalar/autovectorized loops already run near tiered speed under
   Liftoff. The penalty is specific to hand-written f64x2 pairing.
@@ -319,6 +321,7 @@ corpus/hi-iter-direct-grid.json (3 e2e grid cases), compositions verified by
 offline 64x64 probes.
 
 **Corpus findings worth keeping:**
+
 - The reported z36/i51200 tile is ~98% interior (minibrot); grid-wide the
   view is 13.5% interior pixels carrying ~90% of the total work.
 - The near-parabolic "channels" users park on (cusp exterior d<=1e-6, seahorse
@@ -328,6 +331,7 @@ offline 64x64 probes.
   next to minibrot/interior boundaries (mean 1-6k, p90 up to ~14k at i51200).
 
 **Change (mandelbrot/src/lib.rs):**
+
 1. Quad batching: the quadratic escape loop iterates 4 pixels per step across
    two f64x2 vectors (two independent FP dependency chains), with pair/scalar
    remainder handling; rect_in_set corner + border probes batched 4-wide too.
@@ -340,15 +344,15 @@ offline 64x64 probes.
 
 Wasm-level (run.mjs, focused corpus, 10 samples), deltas vs clean-tree base:
 
-| case | interior | quad | both+stride |
-|---|---|---|---|
-| hi-border-z36-rep-u1 | −6.8% | −45.5% | **−48.6%** |
-| hi-border-z36-rep-r075 | −46.8% | −48.3% | **−71.8%** |
-| hi-border-z30-seahorse | +3.1% | −46.4% | **−44.9%** |
-| hi-mixed-z12-valley | −90.0% | −47.3% | **−92.6%** |
-| hi-interior-z36-rep | −73.8% | −48.8% | **−86.1%** |
-| hi-trapped-z21-cusp | −99.9% | −49.1% | **−99.9%** |
-| geomean | −85.3% | −47.6% | **−91.3%** |
+| case                   | interior | quad   | both+stride |
+| ---------------------- | -------- | ------ | ----------- |
+| hi-border-z36-rep-u1   | −6.8%    | −45.5% | **−48.6%**  |
+| hi-border-z36-rep-r075 | −46.8%   | −48.3% | **−71.8%**  |
+| hi-border-z30-seahorse | +3.1%    | −46.4% | **−44.9%**  |
+| hi-mixed-z12-valley    | −90.0%   | −47.3% | **−92.6%**  |
+| hi-interior-z36-rep    | −73.8%   | −48.8% | **−86.1%**  |
+| hi-trapped-z21-cusp    | −99.9%   | −49.1% | **−99.9%**  |
+| geomean                | −85.3%   | −47.6% | **−91.3%**  |
 
 Quad batching alone is a uniform ~−47% (ILP win, helps every workload
 including trapped/escaper tiles); interior checks crush interior/mixed tiles;
@@ -361,6 +365,7 @@ argument: cardioid/bulb membership and exact-cycle detection only fire for
 points that provably never escape.
 
 E2E (run-e2e.mjs, complete client builds pre=689e024 / post=this change):
+
 - Focused grid corpus: rep-up4 (border-heavy) −20.1% (cold −22.1%), report
   grid −70.4% (5573 → 1649 ms, cold −70.1%), valley −84.6%. Overall −66.9%.
 - Standard grid-regression corpus: z36 −70.2%, z46 −26.3%, z20 −19.3%,
@@ -439,15 +444,15 @@ dendrite/filament views and every user case.
 Wasm-level (run.mjs, hi-border corpus, 10 samples), final config
 (chains 4 / stride 16 / leaf 8) vs clean-tree base:
 
-| case | refill only | + Mariani |
-|---|---|---|
-| hi-border-z36-rep-u1 | −43.8% | −57.6% |
-| hi-border-z36-rep-r075 | −40.2% | −75.8% |
-| hi-band-z39-efar | −42.0% | −74.7% |
-| hi-band-z38-nedge | −37.5% | −87.2% |
-| hi-border-z30-seahorse | −34.9% | −34.4% |
-| hi-mixed-z12-valley | −63.9% | −63.1% |
-| geomean (7 cases) | −44.2% | **−65.4%** |
+| case                   | refill only | + Mariani  |
+| ---------------------- | ----------- | ---------- |
+| hi-border-z36-rep-u1   | −43.8%      | −57.6%     |
+| hi-border-z36-rep-r075 | −40.2%      | −75.8%     |
+| hi-band-z39-efar       | −42.0%      | −74.7%     |
+| hi-band-z38-nedge      | −37.5%      | −87.2%     |
+| hi-border-z30-seahorse | −34.9%      | −34.4%     |
+| hi-mixed-z12-valley    | −63.9%      | −63.1%     |
+| geomean (7 cases)      | −44.2%      | **−65.4%** |
 
 Full standard corpus: direct **−13.8%** geomean, perturbation-f64 +0.6%,
 float-exp +0.1% (untouched). Known cost: two z0 whole-set user views
@@ -459,6 +464,7 @@ byte-identical; focused-corpus diffs limited to the justified specks above
 (values buffers and min/max iteration stats otherwise identical).
 
 E2E (run-e2e.mjs, complete builds pre=HEAD@d7dd95d / post=this change):
+
 - Standard grid corpus: z36/i51200 **−47.2%** (cold −46.9%), z46 −22.2%,
   z20 −16.4%, z48 pf64 +0.0%, z259 float-exp +0.2%. Overall **−19.2%.**
 - Focused grid corpus: report grid −47.5% (cold −47.5%), rep-up4 −9.5%,
@@ -496,7 +502,7 @@ promoted orbit cache sharing to top backlog item — was wrong. A cold/warm
 probe (run.mjs, user-z259-3898a95f) showed cold 1325 ms vs warm 1307 ms:
 the arbitrary-precision orbit costs ~18 ms; the per-pixel ComplexExp delta
 loops are the other ~1300 ms. ComplexExp optimization had been deprioritized
-*because of* that misattribution. Orbit sharing demoted (would save
+_because of_ that misattribution. Orbit sharing demoted (would save
 ~18 ms/worker once per view). No other logged verdict flips under
 time-weighted criteria: the z0 whole-set +18–24% (≈+0.6 ms/tile) and
 syn-fexp-z500-cusp-hi +2.5% below are correctly accepted costs, and the
@@ -509,21 +515,21 @@ the step runs in plain f64 — bit-identical there because every ComplexExp
 op is the same mantissa arithmetic at a power-of-two scale, and the margins
 (promote at dz ≥ 2^-380, dc ≥ 2^-800, redo floor at |dz|² < 2^-800) keep all
 intermediates plus the 120-bit `+ dc` alignment window clear of subnormals.
-A step whose result dips below the floor is *redone* in ComplexExp from the
+A step whose result dips below the floor is _redone_ in ComplexExp from the
 exact pre-step state, so no f64 rounding of the dip is ever observed; the
 pixel demotes to the ComplexExp loop and re-promotes when the delta grows
 back. At z259 (dc ≈ 2^-259) pixels run essentially 100% in the f64 phase.
 
 Wasm-level (run.mjs, full 35-case corpus, 10 samples) vs clean-tree base:
 
-| case | delta |
-|---|---|
-| user-z259-3898a95f | **−85.0%** (1305 → 196 ms; cold −84.8%) |
-| syn-fexp-z300-dendrite / -cusp | −83.8% / −83.8% |
-| syn-fexp-z500-needle | −58.0% (small-mode phase longer at 2^-500 deltas) |
-| syn-fexp-z500-cusp-hi | +2.9% (near-parabolic pixels never promote; below sig floor) |
-| direct / perturbation-f64 geomean | −0.2% / +0.0% (untouched) |
-| float-exp geomean | **−72.7%** |
+| case                              | delta                                                        |
+| --------------------------------- | ------------------------------------------------------------ |
+| user-z259-3898a95f                | **−85.0%** (1305 → 196 ms; cold −84.8%)                      |
+| syn-fexp-z300-dendrite / -cusp    | −83.8% / −83.8%                                              |
+| syn-fexp-z500-needle              | −58.0% (small-mode phase longer at 2^-500 deltas)            |
+| syn-fexp-z500-cusp-hi             | +2.9% (near-parabolic pixels never promote; below sig floor) |
+| direct / perturbation-f64 geomean | −0.2% / +0.0% (untouched)                                    |
+| float-exp geomean                 | **−72.7%**                                                   |
 
 Correctness: cargo test 59/59; pixel-check all 35 cases byte-identical
 (the bit-exactness argument held empirically, including deep user cases).
@@ -559,6 +565,7 @@ the slowest real views are 25–50k-iteration pf64 tiles the old corpus
 
 Added (all perturbation-f64; heavy cases carry tileSize overrides so
 samples fit the budget — per-pixel cost is size-invariant):
+
 - user-z47-fb5f0315 i50000 @100px — heaviest real e2 view: 62% interior,
   escaper mean 49.7k/50k (trapped needle channel), ~3.1 s/sample
 - user-z48-0a309fb2 i48000 @100px — cusp channel, 68% interior + trapped
@@ -691,14 +698,14 @@ stronger than originally claimed.** scalar-pf64 vs baseline,
 `--filter user-z4 --budget-ms 30000`, 10 samples
 (results/2026-07-08T01-29-57-137Z-scalar-pf64_baseline.json):
 
-| composition class | cases | delta |
-|---|---|---|
-| trapped channels (fb5f0315 i50000, 0a309fb2 i48000) | 2 | −11.0% / −10.2% |
-| border band, wide spread (f36112fd i50000, d0e211ec) | 2 | −9.9% / −10.7% |
-| interior-heavy (953fa585, 9d06c2d7) | 2 | −10.5% / −10.4% |
-| all other exponent-2 pf64 | 7 | −10.2% to −11.0% |
-| in-set multibrot e4 (58cd3904) | 1 | +0.0% (scalar fallback) |
-| e52 Horner (0611aae8 i45999) | 1 | **−0.2% (untouched)** |
+| composition class                                    | cases | delta                   |
+| ---------------------------------------------------- | ----- | ----------------------- |
+| trapped channels (fb5f0315 i50000, 0a309fb2 i48000)  | 2     | −11.0% / −10.2%         |
+| border band, wide spread (f36112fd i50000, d0e211ec) | 2     | −9.9% / −10.7%          |
+| interior-heavy (953fa585, 9d06c2d7)                  | 2     | −10.5% / −10.4%         |
+| all other exponent-2 pf64                            | 7     | −10.2% to −11.0%        |
+| in-set multibrot e4 (58cd3904)                       | 1     | +0.0% (scalar fallback) |
+| e52 Horner (0611aae8 i45999)                         | 1     | **−0.2% (untouched)**   |
 
 Every exponent-2 case −9.9% to −11.0%, all significant; the feared
 max-of-pair penalty on wide-spread border compositions is ≤ ~1 point. Cold
@@ -714,19 +721,19 @@ contradicted and reopened.** Its premise (pf64 pixels rarely run full budget
 at z47+) fails against the probe data. Upside cap per case = interior share
 of iteration work (interior% x budget x pixels / iterSum) x baseline median:
 
-| case | interior work share | cap on baseline median |
-|---|---|---|
-| user-z48-0611aae8 (e52) | 98.9% | ~6.3 s of 6.4 s |
-| user-z48-9d06c2d7 | 94.3% | ~1.4 s of 1.5 s |
-| user-z47-953fa585 | 90.2% | ~1.4 s of 1.5 s |
-| user-z48-0a309fb2 | 75.8% | ~2.0 s of 2.6 s |
-| user-z47-fb5f0315 | 62.5% | ~1.9 s of 3.1 s |
-| user-z48-4ef9f039 | 49.8% | ~0.8 s of 1.5 s |
-| user-z48-f36112fd | 22.4% | ~0.6 s of 2.6 s |
-| user-z48-d0e211ec | 8.8% | ~0.2 s of 1.9 s |
+| case                    | interior work share | cap on baseline median |
+| ----------------------- | ------------------- | ---------------------- |
+| user-z48-0611aae8 (e52) | 98.9%               | ~6.3 s of 6.4 s        |
+| user-z48-9d06c2d7       | 94.3%               | ~1.4 s of 1.5 s        |
+| user-z47-953fa585       | 90.2%               | ~1.4 s of 1.5 s        |
+| user-z48-0a309fb2       | 75.8%               | ~2.0 s of 2.6 s        |
+| user-z47-fb5f0315       | 62.5%               | ~1.9 s of 3.1 s        |
+| user-z48-4ef9f039       | 49.8%               | ~0.8 s of 1.5 s        |
+| user-z48-f36112fd       | 22.4%               | ~0.6 s of 2.6 s        |
+| user-z48-d0e211ec       | 8.8%                | ~0.2 s of 1.9 s        |
 
 Roughly 60% of the heavy-pf64 corpus time is interior pixels grinding the
-full budget. Trapped-channel *escapers* (49.7k/50k) remain out of reach, as
+full budget. Trapped-channel _escapers_ (49.7k/50k) remain out of reach, as
 the backlog predicted — the caps above already exclude them. Mechanism note:
 closed-form cardioid/bulb checks cannot work at z47+ (the test needs c
 resolved beyond f64), but the paired loop already reconstructs full
@@ -774,8 +781,9 @@ macOS 14. Code change only (mandelbrot/src/perturbation.rs, lib.rs); no
 flag or config changes. Pre-change ref: 8dd0e98.
 
 **What changed:**
-1. Brent-style periodicity on the *full perturbation state* `(dz,
-   reference_index)` in the scalar f64-delta loop (all exponents) and the
+
+1. Brent-style periodicity on the _full perturbation state_ `(dz,
+reference_index)` in the scalar f64-delta loop (all exponents) and the
    pf64 pair kernel. State equality — not reconstructed z as the backlog
    sketched — is the sound check: the step map is deterministic in that
    state, so an exact recurrence proves the pixel can never escape, and
@@ -825,11 +833,11 @@ on the holdout (no accepted output diff exists).
 
 **E2E ship gate (pre-stream @8dd0e98 vs post-stream, 5 rounds + cold):**
 
-| case | pre | post | warm | cold |
-|---|---|---|---|---|
-| grid-z47-i50000-fb5f0315 | 98955 ms | 59418 ms | **-40.0%*** | -40.9% |
-| grid-z48-i20000-d0ddf3dd | 3378 ms | 2181 ms | **-35.4%*** | -33.0% |
-| grid-z36 / z46 / z20 / z259 | — | — | -0.1..-0.4% | ±1% |
+| case                        | pre      | post     | warm         | cold   |
+| --------------------------- | -------- | -------- | ------------ | ------ |
+| grid-z47-i50000-fb5f0315    | 98955 ms | 59418 ms | **-40.0%\*** | -40.9% |
+| grid-z48-i20000-d0ddf3dd    | 3378 ms  | 2181 ms  | **-35.4%\*** | -33.0% |
+| grid-z36 / z46 / z20 / z259 | —        | —        | -0.1..-0.4%  | ±1%    |
 
 Overall e2e geomean -14.7%. Cold passes track warm everywhere — the
 existing direct-tile tier-up warmup covers the new kernel (standing SIMD
@@ -888,12 +896,12 @@ nothing.
 Wasm-level (run.mjs, full 43-case corpus, 10 samples, base-e52 vs
 e52-stream, both @45b903d):
 
-| case | delta |
-|---|---|
-| user-z48-0611aae8 (e52, i45999) | **−46.5%** (4425 → 2367 ms @64px; 138.6 → 72.7 ms/Miter) |
-| user-z48-58cd3904 (e4 in-set multibrot) | −31.5% |
-| syn-pf64-z100-multibrot3 (in-set) | −27.1% |
-| pf64 geomean / direct / float-exp | −7.6% / −0.2% / +0.1% |
+| case                                    | delta                                                    |
+| --------------------------------------- | -------------------------------------------------------- |
+| user-z48-0611aae8 (e52, i45999)         | **−46.5%** (4425 → 2367 ms @64px; 138.6 → 72.7 ms/Miter) |
+| user-z48-58cd3904 (e4 in-set multibrot) | −31.5%                                                   |
+| syn-pf64-z100-multibrot3 (in-set)       | −27.1%                                                   |
+| pf64 geomean / direct / float-exp       | −7.6% / −0.2% / +0.1%                                    |
 
 e2 pf64 cases all within noise (the focused 11-case run showed +0.1–0.6%).
 Correctness: cargo test 59/59; pixel-check byte-identical on all 43 cases;
@@ -906,6 +914,7 @@ multibrot holdout views −23% to −53%. One flagged mover
 note predicts for ~16 ms views.
 
 E2E (complete builds pre=45b903d / post=this change):
+
 - Standard grid corpus: all six cases ±1.7%, overall geomean +0.3% —
   no regression, no warmup tax (their URLs carry no exponent).
 - grid-z48-e52-0611aae8 (new corpus/grid-multibrot.json, 800x600, the
@@ -913,7 +922,7 @@ E2E (complete builds pre=45b903d / post=this change):
   −44.7%)**. Without the warmup the same wasm delivered only −8.0%
   (whole-tile Liftoff execution: the stream kernel is one call per tile,
   so tier-up never lands mid-tile) — the standing SIMD-warmup rule
-  strikes again, now per kernel *instantiation*.
+  strikes again, now per kernel _instantiation_.
 - run-e2e.mjs now passes `e=<exponent>` in case URLs;
   grid-multibrot.json stays out of grid-regression.json deliberately
   (~2–4 min/round/variant) — run it when touching the general kernels.
@@ -922,8 +931,8 @@ Size: bench artifact 298.9 → 305.9 KiB (+2.3%); dist module wasm
 300.0 → 307.1 KiB (+2.4%) — the duplicated stream-kernel instantiation.
 
 **Finding for the backlog (not shipped):** the unconditional-warmup run
-showed heavy e2 pf64 loads improving from *extra spawn-time execution
-volume alone* — z47-i50000 −15.9% (−8.7 s!), z48-i20000 −10.6% — i.e.
+showed heavy e2 pf64 loads improving from _extra spawn-time execution
+volume alone_ — z47-i50000 −15.9% (−8.7 s!), z48-i20000 −10.6% — i.e.
 the current two-render direct warmup does not exhaust V8's per-instance
 dynamic-tiering budget, and heavy pf64 first-tiles still run partly under
 Liftoff. A follow-up could recover seconds on the slowest real e2 loads
@@ -948,7 +957,7 @@ client/js/MandelbrotMap.ts); no Rust, no flags, wasm byte-identical
 (307.1 KiB both sides). Pre-change ref: 3372666.
 
 Follow-up to yesterday's finding: the spawn warmup only exercised the
-*direct* kernel, so the exponent-2 pf64 stream kernel (a separate wasm
+_direct_ kernel, so the exponent-2 pf64 stream kernel (a separate wasm
 function) ran heavy first tiles partly under Liftoff — the unconditional
 e52-warmup probe had shown z47-i50000 −15.9% from spawn execution volume
 alone.
@@ -974,13 +983,13 @@ orbit that warms the bignum code deep views run cold per worker.
 E2E (complete builds, pre=3372666 / post, standard grid corpus + 2 new
 light-pf64 tax cases, 3 rounds):
 
-| case | delta (warm) | cold |
-|---|---|---|
-| grid-z47-i50000 | **−16.2%** (54.6 → 45.8 s) | −16.0% |
-| grid-z48-i20000 | **−12.6%** (2154 → 1881 ms) | −12.0% |
-| grid-z48-i800 (light pf64) | **−7.1%** (891 → 828 ms) | −5.2% |
-| grid-z85-i200 (ultra-light pf64) | +5.7% (401 → 424 ms) | +5.2% |
-| grid-z20 / z36 / z46 / z259 | ±1.1% (gated off / untargeted) | — |
+| case                             | delta (warm)                   | cold   |
+| -------------------------------- | ------------------------------ | ------ |
+| grid-z47-i50000                  | **−16.2%** (54.6 → 45.8 s)     | −16.0% |
+| grid-z48-i20000                  | **−12.6%** (2154 → 1881 ms)    | −12.0% |
+| grid-z48-i800 (light pf64)       | **−7.1%** (891 → 828 ms)       | −5.2%  |
+| grid-z85-i200 (ultra-light pf64) | +5.7% (401 → 424 ms)           | +5.2%  |
+| grid-z20 / z36 / z46 / z259      | ±1.1% (gated off / untargeted) | —      |
 
 Overall geomean −4.2%. **Accepted trade-off, stated explicitly:** the
 +23 ms on the 0.4 s z85-i200 view (warmup cost exceeds tiering benefit at
@@ -1017,7 +1026,7 @@ macOS 14. Code change (mandelbrot/src/perturbation.rs) + client warmup
 Pre-change ref: cc36994.
 
 After the 2026-07-07 hybrid ship, float-exp pixels spent most iterations
-in a *scalar* plain-f64 loop — the only remaining scalar hot loop. This
+in a _scalar_ plain-f64 loop — the only remaining scalar hot loop. This
 routes that big phase through the lane-refill stream machinery.
 
 **Change 1 (perturbation.rs):** `stream_hybrid_escape` — the stream kernel
@@ -1028,7 +1037,7 @@ scalar-stepped until its first promotion before being loaded onto a lane
 (`hybrid_warm_in`; at z259 that is one step — dc ≈ 2^-259 promotes
 immediately). The floor-dip check is vectorized per step (reusing the
 |dz|² the rebase test already needs): if any live lane's step lands below
-2^-800, the whole chain skips the commit, the dipped lanes are *evicted*
+2^-800, the whole chain skips the commit, the dipped lanes are _evicted_
 with their exact pre-step state and finished on the scalar hybrid loop
 (whose first advance redoes the step in ComplexExp), and surviving lanes
 recompute the identical step next pass. A rebase landing below the floor
@@ -1043,7 +1052,7 @@ results are bit-identical.
 spawn when the initial view has `zoom >= 250` (FLOAT_EXP_THRESHOLD) and
 exponent 2 — the new kernel is a separate wasm function, so the standing
 per-instantiation warmup rule applies (a float-exp view's tiles never run
-the pf64 kernel, so this *replaces* `warmupDeep` at those depths rather
+the pf64 kernel, so this _replaces_ `warmupDeep` at those depths rather
 than adding to it). Warmup tile probed before implementing: dendrite tip
 (0, 1) at effective zoom 260 (escaper-rich, mean ~240 iterations, 0%
 interior, nothing short-circuits; 40 ms warm / 68 ms cold at 200px),
@@ -1053,13 +1062,13 @@ shipped at 128x128 / i=1500 / 2 renders ≈ 3.9M iterations per render,
 Wasm-level (run.mjs, full 43-case corpus, 10 samples, baseline vs
 fexp-stream, both from clean tree @cc36994):
 
-| case | delta |
-|---|---|
-| user-z259-3898a95f | **−53.1%** (196 → 92 ms; cold −52.4%; 9.0 → 4.2 ms/Miter) |
-| syn-fexp-z300-dendrite | −49.6% (90 → 45 ms) |
-| syn-fexp-z500-needle | −16.9% (small-mode phase untouched) |
-| syn-fexp-z300-cusp / z500-cusp-hi | −0.1% / +0.0% (near-parabolic, never promote) |
-| float-exp geomean / direct / pf64 | **−27.7%** / +0.3% / −0.0% |
+| case                              | delta                                                     |
+| --------------------------------- | --------------------------------------------------------- |
+| user-z259-3898a95f                | **−53.1%** (196 → 92 ms; cold −52.4%; 9.0 → 4.2 ms/Miter) |
+| syn-fexp-z300-dendrite            | −49.6% (90 → 45 ms)                                       |
+| syn-fexp-z500-needle              | −16.9% (small-mode phase untouched)                       |
+| syn-fexp-z300-cusp / z500-cusp-hi | −0.1% / +0.0% (near-parabolic, never promote)             |
+| float-exp geomean / direct / pf64 | **−27.7%** / +0.3% / −0.0%                                |
 
 Only the three targeted float-exp cases flagged significant, all wins.
 
@@ -1078,12 +1087,12 @@ E2E ship gate (complete builds pre=cc36994 / post, 3 rounds; first run
 died with a transient puppeteer detached-frame error after the heavy
 cases, light five re-run in a second session):
 
-| case | delta (warm) | cold |
-|---|---|---|
-| grid-z259-i1600 | **−47.4%** (2375 → 1250 ms) | **−46.7%** (2370 → 1264 ms) |
-| grid-z47-i50000 / z48-i20000 | −0.7% / −1.0% | +0.4% / +1.0% |
-| grid-z36 / z46 / z20 | −1.6% / +0.1% / −1.9% | ≤±2.9% |
-| grid-z48-i800 / z85-i200 (warmup tax guards) | −1.4% / −3.0% | −1.3% / −5.0% |
+| case                                         | delta (warm)                | cold                        |
+| -------------------------------------------- | --------------------------- | --------------------------- |
+| grid-z259-i1600                              | **−47.4%** (2375 → 1250 ms) | **−46.7%** (2370 → 1264 ms) |
+| grid-z47-i50000 / z48-i20000                 | −0.7% / −1.0%               | +0.4% / +1.0%               |
+| grid-z36 / z46 / z20                         | −1.6% / +0.1% / −1.9%       | ≤±2.9%                      |
+| grid-z48-i800 / z85-i200 (warmup tax guards) | −1.4% / −3.0%               | −1.3% / −5.0%               |
 
 Cold tracks warm on the target case — the conditional warmup does its
 job — and no light case pays a tax (the warmup fires only at zoom >= 250,
@@ -1110,7 +1119,7 @@ Machine: mac arm64 (M1 Pro, 8 logical cores), Chrome for Testing 136,
 macOS 14. Code change only (mandelbrot/src/lib.rs, perturbation.rs); no
 flag, config, or client JS changes. Pre-change ref: fa6d90b.
 
-Motivation: after the pf64 stream-kernel ship, interior pixels on *mixed*
+Motivation: after the pf64 stream-kernel ship, interior pixels on _mixed_
 e2 tiles were the last untouched cost — they never rebase at pf64 depths,
 so (dz, index) periodicity provably cannot retire them, and border_in_set
 only catches fully-interior tiles. The heaviest real e2 views are 62–88%
@@ -1126,26 +1135,26 @@ direct: wasm-level geomean −0.1%, e2e standard corpus ±1%.
 `compute_all` through the driver over `stream_perturbed_escape_f64`, so
 all-max-iter rings fill their inside without computing it. **Multibrot
 pf64 deliberately stays on the plain stream call:** the only real
-multibrot pf64 view (e52 0611aae8 — 17% *scattered* interior, escapers
+multibrot pf64 view (e52 0611aae8 — 17% _scattered_ interior, escapers
 dead by ~100 iters) never fills a ring and paid +2.7% (~+2 s at e2e grid
 scale on the slowest real view) of pure wave/drain-tail overhead in the
 ungated build; the gate returns it to −0.0%.
 
 No new tier-up warmup needed, with one subtlety worth recording: the wave
-call site is a *new monomorphization* of the kernel (generic `dc_of`), but
+call site is a _new monomorphization_ of the kernel (generic `dc_of`), but
 `warmupDeep`'s tile renders through the subdivided path itself, so the new
 instantiation is warmed automatically — e2e colds confirm (below).
 
 Wasm-level (run.mjs, full 43-case corpus, 10 samples): pf64 geomean
 **−14.0%**, time-weighted −20.3%. Interior-heavy real views:
 
-| case | int% | delta |
-|---|---|---|
-| user-z47-953fa585 | 86% | **−69.3%** (688 → 211 ms) |
-| user-z48-9d06c2d7 | 88% | **−63.9%** (665 → 240 ms) |
-| user-z48-0a309fb2 | 68% | **−57.2%** (1196 → 512 ms) |
-| user-z48-6481040a | 60% | −17.3% |
-| user-z47-fb5f0315 | 62% | −4.3% (trapped *needle channel*: interior too thin for rings to land) |
+| case              | int% | delta                                                                 |
+| ----------------- | ---- | --------------------------------------------------------------------- |
+| user-z47-953fa585 | 86%  | **−69.3%** (688 → 211 ms)                                             |
+| user-z48-9d06c2d7 | 88%  | **−63.9%** (665 → 240 ms)                                             |
+| user-z48-0a309fb2 | 68%  | **−57.2%** (1196 → 512 ms)                                            |
+| user-z48-6481040a | 60%  | −17.3%                                                                |
+| user-z47-fb5f0315 | 62%  | −4.3% (trapped _needle channel_: interior too thin for rings to land) |
 
 Fully-interior (border_in_set) and 0%-interior cases neutral; direct
 −0.1%; float-exp noise. Artifact 315.8 → 318.8 KiB (+1.0%).
@@ -1206,14 +1215,14 @@ general-exponent analogue for e52), merge r = min(r1, (r2 − |B1|·dc_max)/
 Native scalar exact loop vs BLA loop on the 6 heavy e2 corpus views + e52
 at 100px (bench-corpus coordinates, worker-identical frame math):
 
-| view | eps 2^-24: skipped / native speedup / diff px (max Δiter) | eps 2^-32: same |
-|---|---|---|
-| fb5f0315 trapped-needle i50k | 93% / 7.2x / 291 (334) | 62% / 1.18x / 27 (53) |
-| 0a309fb2 cusp-channel i48k | 88% / 5.5x / 951 (21987) | 30% / 1.34x / 212 (11676) |
-| f36112fd border-band i50k | 56% / 1.3x / 4305 (6448) | 27% / 1.05x / 1153 (3203) |
-| d0e211ec trapped i32k | 61% / 1.4x / 2408 (1252) | 27% / 1.01x / 494 (916) |
-| 953fa585 interior i25k | 18% / 1.2x / 126 (12469) | 6% / 1.04x / 12 (12469) |
-| dc40277a border i16k | 84% / 3.2x / 328 (434) | 55% / 1.29x / 75 (188) |
+| view                         | eps 2^-24: skipped / native speedup / diff px (max Δiter) | eps 2^-32: same           |
+| ---------------------------- | --------------------------------------------------------- | ------------------------- |
+| fb5f0315 trapped-needle i50k | 93% / 7.2x / 291 (334)                                    | 62% / 1.18x / 27 (53)     |
+| 0a309fb2 cusp-channel i48k   | 88% / 5.5x / 951 (21987)                                  | 30% / 1.34x / 212 (11676) |
+| f36112fd border-band i50k    | 56% / 1.3x / 4305 (6448)                                  | 27% / 1.05x / 1153 (3203) |
+| d0e211ec trapped i32k        | 61% / 1.4x / 2408 (1252)                                  | 27% / 1.01x / 494 (916)   |
+| 953fa585 interior i25k       | 18% / 1.2x / 126 (12469)                                  | 6% / 1.04x / 12 (12469)   |
+| dc40277a border i16k         | 84% / 3.2x / 328 (434)                                    | 55% / 1.29x / 75 (188)    |
 
 Even at eps 2^-40 (skip rates 0.7–10%, speed ≤ 1.0x) diffs persist:
 f36112fd 312 px (max Δ2821), 0a309fb2 24 px (max Δ16363). e52 is a
@@ -1236,13 +1245,13 @@ of iterations on boundary pixels. BLA remains a z250+ technique; that tier
 exact loop without changing it, so retire decisions are compared against
 each pixel's true outcome. Result: unsound at useful δ and useless at safe
 δ. δ=1e-6: retires 100% of interior pixels (fb5f0315 saves 81% of interior
-work) but falsely retires *thousands of escapers* — including all 10000
+work) but falsely retires _thousands of escapers_ — including all 10000
 pixels of the 0%-interior dc40277a view (chaotic orbits pass near z≈0, so a
 spurious near-return plus one tiny |2z| factor mimics contraction; margin
 0.9 vs 0.99 changes nothing, i.e. the products are garbage, not
 near-threshold). δ=1e-9: retires ~nothing on the channel views (0/6184 on
 fb5f0315 — the trapped channels are near-parabolic, |m|≈1, so true
-convergence never reaches δ within budget) and *still* falsely retires 17
+convergence never reaches δ within budget) and _still_ falsely retires 17
 escapers on 0a309fb2. A rigorous ball-arithmetic version would refuse
 near-parabolic cycles by construction — firing on exactly nothing here.
 
@@ -1326,11 +1335,11 @@ still serves `border_in_set` early-exit probes.
 Wasm-level (run.mjs, full 43-case corpus, 10 samples, baseline vs
 coeff-fused, baseline built from clean tree @d85d0cb):
 
-| case | delta |
-|---|---|
-| user-z48-0611aae8 (e52, i45999) | **−73.7%** (2475 → 651 ms @64px; 74.5 → 20.0 ms/Miter; cold −73.9%) |
-| user-z48-58cd3904 (e4 in-set) / syn-pf64-z100-multibrot3 | +1.3% / +0.7% at n=15 (not significant; ~3 ms absolute, accepted) |
-| direct / pf64 / float-exp geomean | +0.0% / −5.8% (all from e52) / +0.3% |
+| case                                                     | delta                                                               |
+| -------------------------------------------------------- | ------------------------------------------------------------------- |
+| user-z48-0611aae8 (e52, i45999)                          | **−73.7%** (2475 → 651 ms @64px; 74.5 → 20.0 ms/Miter; cold −73.9%) |
+| user-z48-58cd3904 (e4 in-set) / syn-pf64-z100-multibrot3 | +1.3% / +0.7% at n=15 (not significant; ~3 ms absolute, accepted)   |
+| direct / pf64 / float-exp geomean                        | +0.0% / −5.8% (all from e52) / +0.3%                                |
 
 Correctness: cargo test 59/59; pixel-check byte-identical on all 43
 corpus cases; enrich --check matches all blessed hashes. Zero output
@@ -1344,6 +1353,7 @@ views at +6–8%; the full re-run at --samples 10 dissolved all of them
 
 E2E ship gate (complete builds pre=d85d0cb / post, 3 rounds standard +
 2 rounds multibrot 800x600):
+
 - Standard grid corpus: all eight cases within ±2.9%, overall geomean
   −0.5%; colds track warm; no warmup tax anywhere.
 - grid-z48-e52-0611aae8: **73977 → 19758 ms (−73.3%, cold −73.3%)**.
@@ -1357,7 +1367,7 @@ Size: bench artifact 318.8 → 323.3 KiB (+1.4%); production module wasm
 Verdict: shipped. The slowest real view in the export drops 133 s → 74 s
 → **19.8 s** across three days of experiments; all other traffic
 unaffected. Mechanism note that survives: when a SIMD kernel's per-step
-work contains a long *serial* recurrence, chain-interleaving it is worth
+work contains a long _serial_ recurrence, chain-interleaving it is worth
 more than removing ops (−60% vs −33% here) — check latency-boundedness
 before micro-optimizing op counts.
 
@@ -1386,8 +1396,8 @@ would be byte-identical) cannot apply to this client's tile pyramid:
    zoom, and within a tile the axis is never at a pixel-symmetric offset.
    Pixel rows below the axis are near-mirrors offset by an arbitrary
    sub-pixel amount → not byte-exact → fails the output bar.
-2. **The traffic isn't there anyway.** Mirroring needs the axis *in the
-   visible grid*. The heavy deep views sit near but not on the axis at
+2. **The traffic isn't there anyway.** Mirroring needs the axis _in the
+   visible grid_. The heavy deep views sit near but not on the axis at
    scales where "near" is astronomically far: grid-z47-i50000 has
    im ≈ 4.4e-3 against a ~4.4e-14 tile span (~10^11 tiles from the axis);
    grid-z48-i48000 similar. Only shallow on-axis views (home view, whole
@@ -1464,6 +1474,7 @@ ring-fill maximum-principle argument holds for every multibrot degree; same
 assumption rect_in_set makes at tile level for all exponents.
 
 Wasm-level (run.mjs, full 43-case corpus, 10 samples, baseline @633ad35):
+
 - user-z30-f8a50601 (e6, i25600, 92% interior — slowest direct corpus
   case): **2931 → 151 ms (−94.9%)**; ms/Miter 11.8 → 0.60, from 16x the
   direct escaper norm to on it.
@@ -1503,6 +1514,7 @@ initialZoom against DEEP_ZOOM_THRESHOLD (exclusive, like deep/float-exp);
 exponent-2 loads pay nothing.
 
 E2E ship gate (complete builds pre=633ad35 / post):
+
 - Standard grid corpus (2 rounds, warmup 0): all nine cases within ±5.6%
   at n=2, overall geomean −2.0%; colds track warm (single-sample ±8%
   swings on untouched exponent-2 views only).
@@ -1548,7 +1560,7 @@ it during iteration, same as grid-z47.
 (cores), built from the same tree path so the wasm is byte-identical and
 the bundles differ in exactly one expression (`Math.max(1,t-1)` →
 `Math.max(1,t)`). Build gotcha worth keeping: a dist built via
-`--ref` goes through a temp git worktree and the worktree *path* leaks
+`--ref` goes through a temp git worktree and the worktree _path_ leaks
 into the wasm (+34 bytes, different contenthash) — for a client-JS-only
 A/B, build both variants from the same tree so the wasm hash matches.
 
@@ -1556,29 +1568,30 @@ run-e2e, full grid-regression corpus (now 10 cases), 5 rounds, warmup 0,
 viewport 1600x900 (results/2026-07-10T13-34-13-272Z-e2e-pool7_pool8.json),
 pool8 vs pool7:
 
-| case | pool7 median | pool8 delta (warm) | cold |
-|---|---|---|---|
-| grid-z36-i51200 | 965 ms | −0.7% | −5.3% |
-| grid-z46-i6400 | 856 ms | +0.9% | +0.2% |
-| grid-z20-i1600 | 681 ms | −0.4% | −1.6% |
-| grid-z48-i20000 | 2063 ms | −2.5% | −1.3% |
-| grid-z47-i50000 | 50495 ms | **−3.1%*** | −3.5% |
-| grid-z48-i48000 | 17324 ms | −1.8% | −0.5% |
-| grid-z28-i50000 (new) | 11027 ms | −2.6% | −0.1% |
-| grid-z259-i1600 | 1371 ms | −1.7% | +1.1% |
-| grid-z48-i800 | 899 ms | +1.0% | −0.6% |
-| grid-z85-i200 | 501 ms | +1.2% | −0.8% |
-| overall geomean | | −1.0% | |
+| case                  | pool7 median | pool8 delta (warm) | cold  |
+| --------------------- | ------------ | ------------------ | ----- |
+| grid-z36-i51200       | 965 ms       | −0.7%              | −5.3% |
+| grid-z46-i6400        | 856 ms       | +0.9%              | +0.2% |
+| grid-z20-i1600        | 681 ms       | −0.4%              | −1.6% |
+| grid-z48-i20000       | 2063 ms      | −2.5%              | −1.3% |
+| grid-z47-i50000       | 50495 ms     | **−3.1%\***        | −3.5% |
+| grid-z48-i48000       | 17324 ms     | −1.8%              | −0.5% |
+| grid-z28-i50000 (new) | 11027 ms     | −2.6%              | −0.1% |
+| grid-z259-i1600       | 1371 ms      | −1.7%              | +1.1% |
+| grid-z48-i800         | 899 ms       | +1.0%              | −0.6% |
+| grid-z85-i200         | 501 ms       | +1.2%              | −0.8% |
+| overall geomean       |              | −1.0%              |       |
 
 Findings:
+
 - **The 2026-07-04 contention verdict is overturned.** Then, the 8th
-  worker made z36-i51200 *worse* (+24.1%) because 8 workers grinding
+  worker made z36-i51200 _worse_ (+24.1%) because 8 workers grinding
   Liftoff code starved TurboFan's background compile threads. With the
   spawn warmups tiering the kernels before real tiles arrive, 8 workers
   is now −0.7% warm / −5.3% cold on that same case. The cap's
   contention-mitigation role is gone.
 - **The cap's true latency cost is ~2–3% on throughput-bound heavy
-  grids** (z47 −3.1%*, ~1.6 s of 50 s; z28 −2.6%, ~285 ms of 11 s;
+  grids** (z47 −3.1%\*, ~1.6 s of 50 s; z28 −2.6%, ~285 ms of 11 s;
   z48-i48k −1.8%; z48-i20k −2.5%), noise (±1.2%) on sub-second cases,
   −1.0% overall. The old "~5.7% on mid-weight grids" figure came from a
   confounded complete-build comparison (reverted-vs-old also carried
@@ -1626,6 +1639,7 @@ the general kernel keeps `STREAM_CHAINS = 4` / `STREAM_STRIDE = 16` (its
 fused-powu step is register-hungrier; its measured optima are unchanged).
 
 Wasm-level (run.mjs, full 43-case corpus, 10 samples, baseline @17b1c59):
+
 - user-z28-543f9cfa (the export's heaviest real quadratic direct view, the
   target): **1339 → 726 ms (−45.8%)**; ms/Miter 0.77 → 0.42 — a new
   structural norm for the direct escaper tier.
@@ -1647,6 +1661,7 @@ paying ≤ +0.5 ms absolute; judged acceptable under absolute-time weighting.
 
 E2E ship gate (complete builds pre=17b1c59 / post=this change,
 grid-regression 10 cases, 3 rounds, warmup 0, 1600x900):
+
 - grid-z28-i50000: **11143 → 6238 ms (−44.0%, cold −44.7%)**
 - grid-z36-i51200 −15.6% (cold −19.2%); grid-z46-i6400 −14.1%;
   grid-z20-i1600 −6.9% — the light-tile tax never shows at page-load level.
@@ -1658,7 +1673,7 @@ grid-regression 10 cases, 3 rounds, warmup 0, 1600x900):
 - Production module wasm 325.5 → 325.8 KiB (+0.3 KiB).
 
 Verdict: shipped. The z28 class's "irreducible" framing was about iteration
-counts and remains true; the per-step *op count* still had a ~45% seam.
+counts and remains true; the per-step _op count_ still had a ~45% seam.
 Mechanism notes that survive: (1) exact-detection machinery inside a SIMD
 escape loop can be amortized to any stride whose replay stays cheap — the
 free-run is safe because escape-radius growth is monotone and NaN fails lt;
@@ -1695,6 +1710,7 @@ square-and-multiply order, so replayed steps are bit-identical to the lane
 arithmetic and results are byte-exact by construction.
 
 Re-sweep (the standing rule paid again — both optima moved):
+
 - chains 4 → 6: e6 heavy view another −17.0%, e3 another −9.6% (8 sits
   between at −11.5%). The old "general kernel's fused powu step is
   register-hungrier and peaks at 4" verdict flipped: the binding register
@@ -1705,11 +1721,12 @@ Re-sweep (the standing rule paid again — both optima moved):
   kept as separate consts since they are independently swept optima.
 
 Wasm-level (run.mjs, full 43-case corpus, 10 samples, baseline @397e111):
+
 - user-z30-f8a50601 (e6 multibrot, the export's heaviest real direct view
   post-modernization): **152.6 → 97.6 ms (−36.0%)**.
 - syn-direct-z5-multibrot3 (e3): 4.02 → 3.22 ms (−19.9%).
 - direct geomean −4.5% (all of it from the two multibrot cases; quadratic
-  cases untouched — QUADRATIC_* constants unchanged); pf64 +0.6% and
+  cases untouched — QUADRATIC\_\* constants unchanged); pf64 +0.6% and
   float-exp −0.2% (untouched code; the two flagged light pf64 cases washed
   out to −1.9%/−1.5% at --samples 15). Size: bench artifact 324.5 →
   325.6 KiB.
@@ -1734,6 +1751,7 @@ re-confirmed at --samples 15: hold-z25-22bbd802 (e3) −37.3%; hold-z20 e50
 
 E2E ship gate (complete builds pre=397e111 / post=this change, 3 rounds,
 warmup 0, 1600x900):
+
 - grid-multibrot.json: **grid-z30-e6-f8a50601 5792 → 3911 ms (−32.5%,
   cold −32.6%)** — colds track warm; the kernel is the same wasm function
   the existing `warmupGeneralDirect` spawn warmup renders through, so no
@@ -1784,10 +1802,11 @@ load (export views run i800–51200).
 
 The fix took three iterations — the intermediate failures are the durable
 lesson:
+
 1. Flush at t≈0 (setTimeout 0): light views −31..−52%, but grid-z28
    +8.0% warm / +15.8% cold *. Tile-completion curves showed first tiles
    per worker at 1.6–2.2x normal: the debounce had been accidentally
-   serving as a TurboFan tier-up shadow. The spawn warmups only *trigger*
+   serving as a TurboFan tier-up shadow. The spawn warmups only *trigger\*
    tiering; dispatching before the compile lands runs each worker's
    in-flight stream-kernel call (one call per wave) at Liftoff speed.
 2. Flush at pool-ready (~140 ms, new MandelbrotMap.poolSpawned promise):
@@ -1802,13 +1821,14 @@ lesson:
 
 E2E ship gate (complete builds pre=bb5e75e / post=this change, 3 rounds,
 warmup 0, 1600x900), grid-regression all 10 cases:
+
 - grid-z20-i1600 615 → 378 ms (−38.6%, cold −35.4%); grid-z46-i6400
   −33.9%; grid-z36-i51200 −30.0%; grid-z48-i800 −18.3%; grid-z259 −11.4%;
-  grid-z48-i20000 −7.9% — all *.
-- grid-z28-i50000 5586 → 5415 ms (−3.0%*, cold −3.4%, MAD ±25 — no
+  grid-z48-i20000 −7.9% — all \*.
+- grid-z28-i50000 5586 → 5415 ms (−3.0%\*, cold −3.4%, MAD ±25 — no
   bimodality); grid-z47 −0.2%, grid-z48-i48000 −0.9%, grid-z85-i200 −3.4%
   (all n.s. guards).
-- Overall geomean −16.0%. grid-multibrot: z30-e6 −5.0%*, z48-e52 −0.8%.
+- Overall geomean −16.0%. grid-multibrot: z30-e6 −5.0%\*, z48-e52 −0.8%.
 - Wasm size unchanged (byte-identical module).
 
 Interaction behavior is untouched: the flush consumes a once-per-layer flag
@@ -1843,12 +1863,12 @@ audit the flush ship opened.
 
 Decomposition probe (temporary [probe] console timestamps on a built dist,
 grid-z20 URL): on every shared-link load, initializeMap spawned the pool
-*before* parsing the URL, so the whole startup ran twice — pool #1 spawns
+_before_ parsing the URL, so the whole startup ran twice — pool #1 spawns
 against the default view (t≈46→103 ms; no conditional warmups because
 this.config isn't set yet), setView(default z3, i=200 ≤ 500) dispatches a
 burst of throwaway default-view tiles through the immediate path onto that
 pool, then setConfigFromUrl → refresh() → createPool #2, whose
-`terminate(true)` *waits for pool #1's in-flight spawns to finish* before
+`terminate(true)` _waits for pool #1's in-flight spawns to finish_ before
 the second 7-worker spawn+warmup cycle even starts (ready ≈ 151 ms). Net:
 two full spawn cycles serialized plus wasted default-view tiles, and the
 initial-batch flush waited on pool #2 (~251 ms dispatch).
@@ -1869,9 +1889,10 @@ numbers.
 
 E2E ship gate (complete builds pre=97180e8 / post=this change, 3 rounds,
 warmup 0, 1600x900), grid-regression all 10 cases:
-- grid-z20-i1600 380 → 353 ms (−7.1%*, cold −7.9%); grid-z85-i200 −7.0%*;
-  grid-z36-i51200 −7.0%* (cold −9.7%); grid-z46-i6400 −6.0%* (cold −10.0%);
-  grid-z48-i800 −3.5%*; grid-z259 −2.9% — the floor cut shows on every
+
+- grid-z20-i1600 380 → 353 ms (−7.1%_, cold −7.9%); grid-z85-i200 −7.0%_;
+  grid-z36-i51200 −7.0%_ (cold −9.7%); grid-z46-i6400 −6.0%_ (cold −10.0%);
+  grid-z48-i800 −3.5%\*; grid-z259 −2.9% — the floor cut shows on every
   light/mid view, colds track or beat warm.
 - Heavies + guards flat: grid-z28 −1.0%, grid-z47 +0.1%, grid-z48-i48k
   +0.1%, grid-z48-i20k −1.6%. Overall geomean **−3.6%**.
@@ -1882,6 +1903,7 @@ warmup 0, 1600x900), grid-regression all 10 cases:
   UI sync moved from setConfigFromUrl to the controls constructor).
 
 Two harness lessons, recorded so they aren't relearned:
+
 - **Never use puppeteer request interception around this client.** The
   decomposition probe's interception intermittently stalled one worker's
   spawn forever (6/7 workers, poolSpawned unresolved, flush degraded to
@@ -1939,12 +1961,13 @@ compounding), and approved this design:
   which the blob bound also catches).
 - Tooling: `node src/pixel-check.mjs --b <variant> --tolerance` (fixed
   corpus) and `node src/validate.mjs --variants a,b --pixel-check
-  --tolerance` (fresh holdout; the anchor being a *build* means reference
+--tolerance` (fresh holdout; the anchor being a _build_ means reference
   values for never-seen views are generated on demand, so drift is
   bounded off-corpus too). New page primitive window.getValues; shared
   gate logic in src/tolerance.mjs.
 
 Validation of the gate itself:
+
 - A/A: anchor vs itself and anchor vs baseline@397e111 (two shipped
   changes apart, byte-identical era) — all 43 corpus cases identical,
   exit 0.
@@ -1952,7 +1975,7 @@ Validation of the gate itself:
   modernization, the re-blessed 16-px speck diff) vs anchor —
   user-z30-f8a50601 flagged OVER BUDGET (16 flips, 0.160% > 0.1%, blob
   3 px > 2), exit 1.
-- Escalation, holdout: same variant caught the *other* known historical
+- Escalation, holdout: same variant caught the _other_ known historical
   artifact (hold-z6-ee5b9472, exactly 1 flip px, matching the
   modernization ship's holdout note), exit 1.
 
@@ -1990,6 +2013,7 @@ Anchor: 3517e56 (as pinned). Baseline artifact rebuilt from clean HEAD
 ### 2. Tolerance tooling verified on both paths — no issues found
 
 The tolerance option was flagged as new/possibly buggy; none surfaced:
+
 - Fixed corpus, A/A (byte-identical variant vs anchor): all 43 cases
   "identical to anchor", exit 0.
 - Fixed corpus, real diffs (probe below): 9/43 OVER BUDGET with correct
@@ -2071,7 +2095,7 @@ copyable-with-attribution source).
 
 1. REJECTED (class): boundary tracing / edge following
    (iterated-dynamics libid/engine/BoundaryTrace.cpp; XaoS
-   src/engine/btrace.cpp, edge*.cpp). Fills a region once its
+   src/engine/btrace.cpp, edge\*.cpp). Fills a region once its
    same-iteration-count outline closes. Count-fill on escapers is
    incompatible with smooth-coloring float values (our default output),
    and XaoS's own algorithms.md concedes it misses small connected
@@ -2198,10 +2222,11 @@ Hardware FMA is the single largest direct-tier lever measured since
 the deferral ship (−1.5 s per z28 grid load), it is free in size, and
 it is implementable on stable Rust today. It stays unshipped because
 of exactly two user-level decisions, now priced:
+
 1. **Output policy**: the diff is chaos re-roll on long-orbit boundary
    views — no budget tweak covers it; it needs either a deliberate
    re-anchor or the statistical-equivalence tier sketched in the
-   calibration entry (§3). Note z28's re-roll is *statistically* the
+   calibration entry (§3). Note z28's re-roll is _statistically_ the
    same picture (band structure preserved, counts re-rolled within the
    band) — the same tier that would accept z44 could plausibly be
    designed to accept it, but that design is the user's call.
@@ -2211,11 +2236,11 @@ of exactly two user-level decisions, now priced:
    and a selection shim. That cost was previously "unpriced"; the
    payoff side is now −27.5% e2e on the heaviest real direct view and
    −28% time-weighted across the direct corpus.
-If both decisions ever land, the ship path is: FMA-ize the scalar
-replay consistently (software fma in replay is fine — it runs ≤ stride
-steps per escaper... measure it), re-sweep chains/stride (the step got
-cheaper again — the deferral entry's rule), holdout + re-bless, e2e
-with cold passes, dual-build plumbing. Until then: parked, priced.
+   If both decisions ever land, the ship path is: FMA-ize the scalar
+   replay consistently (software fma in replay is fine — it runs ≤ stride
+   steps per escaper... measure it), re-sweep chains/stride (the step got
+   cheaper again — the deferral entry's rule), holdout + re-bless, e2e
+   with cold passes, dual-build plumbing. Until then: parked, priced.
 
 ## 2026-07-10 — SHIPPED: relaxed-SIMD hardware FMA dual-build (grid-z28 e2e −44.0%) + the statistical-equivalence output tier that gates it
 
@@ -2392,7 +2417,7 @@ the exact powu chain and is byte-identical to the anchor.
 
 1. `complex_mul_lanes` gains a relaxed branch: each component's second
    multiply fuses into the combining add/sub (`nmadd(a_im, b_im,
-   mul(a_re, b_re))` / `madd(a_im, b_re, mul(a_re, b_im))`) — 6 ops → 4 per
+mul(a_re, b_re))` / `madd(a_im, b_re, mul(a_re, b_im))`) — 6 ops → 4 per
    complex multiply. **Measured alone: only −6.3% on the e6 heavy.** The powu
    chain is a serial dependency chain per step (the 2026-07-09 lesson holds:
    latency-bound, not op-bound), so shaving parallel ops barely moves it.
@@ -2408,7 +2433,7 @@ the exact powu chain and is byte-identical to the anchor.
    lane 0 — the same instruction sequence as the vector step, per the
    quadratic ship's replay rule (never `f64::mul_add` on wasm32).
 
-Re-sweep (chains 4/6/8 × stride 32/64/128 on the e6 heavy): **6 chains / 
+Re-sweep (chains 4/6/8 × stride 32/64/128 on the e6 heavy): **6 chains /
 stride 64**, cfg-gated to the relaxed lane (fallback keeps 6/32). Unlike the
 quadratic kernel, 6 chains stays optimal — powu's per-chain temporaries make
 8 spill (+9%) and 4 starve (+44%). Stride 64 beats 32 (75.3 vs 77.8 ms);
@@ -2445,6 +2470,7 @@ the e3 chain is only 2 multiplies, and the view is stride-tax-exposed).
 Size 326.1 → 327.6 KiB (+0.5%).
 
 E2E (run-e2e, genfma-pre@a280634 vs genfma-post, n=5):
+
 - grid-multibrot corpus: **grid-z30-e6 3386 → 2845 ms (−16.0% warm, −18.2%
   cold — the existing warmupGeneralDirect tiers the new kernel)**;
   grid-z48-e52 −0.1% (pf64 general kernel untouched, control flat).
@@ -2587,9 +2613,10 @@ merely hides corridors with period % 4 != 0 while also hiding true periods
 corridors contract transiently for many periods.
 
 **Numbers:**
+
 - New pinned corpus case syn-z96-orbitclamp-minibrot (interior-rich deep
   minibrot, 50M budget, tileSize 64; 20% interior, escMean 493k): warm
-  67.3 s -> 56.6 s (−15.9%*), cold 124.6 s -> 105.8 s (−15.1%). The delta
+  67.3 s -> 56.6 s (−15.9%\*), cold 124.6 s -> 105.8 s (−15.1%). The delta
   equals the eliminated corrupted-iteration work; this minibrot's
   corruption escapes early (~1.04M), so the win is bounded by the view's
   genuine sub-1M dust (~44 s, unchanged, cache-bound at ~27 ns/iter
@@ -2663,6 +2690,7 @@ grace stays load-bearing for heavy views (it reconfirms 2026-07-10), and only
 light views can safely skip it.
 
 **Traffic (events export, 22,748 deduped views).** By iteration cap:
+
 - ≤500: 58.3%. These already render immediately and bypass the debounce and
   the grace.
 - ≤2000: 76.9%.
@@ -2671,6 +2699,7 @@ light views can safely skip it.
 
 **Change (client only: MandelbrotLayer.ts, MandelbrotMap.ts).** The initial
 batch flushes with a grace of 0 when two conditions hold:
+
 - the pool was spawned for a power-2 view below DEEP_ZOOM_THRESHOLD
   (`poolRendersDirectQuadratic`);
 - maxIterations × supersampling² is at most 2000.
@@ -2682,6 +2711,7 @@ time. Output is unchanged. The wasm is byte-identical across all variants
 (fast lane 396.1 KiB): size delta 0.
 
 **Adversarial review.** Findings and fixes:
+
 - Deep and multibrot views at a low cap would also have skipped the grace,
   and their kernels are 14–100× costlier per iteration. Fixed with the
   pool-kind flag.
@@ -2693,15 +2723,17 @@ pass; verify-e2e passes (8/8).
 
 **Verdict (3 invocations, each with an A/A pair; 0 A/A flags in total).**
 Medians across the runs, base → exp, with the change in each run:
-- z20-i1600: 369 → 287 ms. Runs −22.2%*, −21.9%*, −23.8%*; cold −24.9%,
+
+- z20-i1600: 369 → 287 ms. Runs −22.2%_, −21.9%_, −23.8%\*; cold −24.9%,
   −20.8%, −25.3%. **Win.**
-- z259-i1600: +4.3%* in run 1 only, then +2.6% and +0.3%; cold −1.0%, −1.3%,
+- z259-i1600: +4.3%\* in run 1 only, then +2.6% and +0.3%; cold −1.0%, −1.3%,
   −1.7%. This view keeps the grace and runs an identical code path, so this
   is noise. It is significant in only 1 run, so it is not a regression.
 - All other cases were within ±5% and never significant.
   z36: −4.9%, +1.1%, −0.7%. z28: +0.9%, +1.3%, −0.1%.
 
 **Harness notes.**
+
 - Build experiment dists with `--ref`. The no-ref form uses the repo's stale
   client/node_modules and produced different wasm (386.5 vs 391.6 KiB).
 - After a toolchain update, the first build installs wasm-bindgen and produced
@@ -2724,6 +2756,7 @@ power for the rest of the run).
 
 **Discovery: worker init on a light shared-link view (grid-z20-i1600).** A
 Chrome trace of a warm load (main's client, the exp-grace dist) showed:
+
 - app.js evaluated at 19 ms;
 - the load handler called history.replaceState (bootstrap.tsx strips the share
   parameters), and the browser process's main thread then ran one
@@ -2737,6 +2770,7 @@ The "~70–80 ms of worker init" the backlog named was mostly that browser-side
 wait, not worker work.
 
 **Probes (decomposition only: noisy machine, no verdict).**
+
 - Puppeteer A/B on the same dist, with replaceState stubbed out in B, 6 rounds
   on z20: pool ready (the last worker's first message) 114 → 71 ms; last tile
   299 → 267 ms.
@@ -2754,6 +2788,7 @@ comment-only follow-up commit 811606d rebuilds to an identical dist (only the
 source maps differ).
 
 **Adversarial review: nothing serious.**
+
 - Fixed: comment accuracy.
 - Accepted: if no tile ever renders, the share parameters stay in the address
   bar. A reload before the first tile now reopens the shared view instead of
@@ -2782,15 +2817,16 @@ unflagged deltas: z259 +5.6% and z20 +4.6%, both in run 2). Results:
 `bench/results/e2e-urlstrip-v{1,2,3}.json`.
 
 Base → exp medians across the three runs, with the change in each run:
-- z20-i1600: 280 → 251 ms. Runs −11.3%*, −9.3%*, −9.2%*; cold −18.4%, −5.7%,
+
+- z20-i1600: 280 → 251 ms. Runs −11.3%_, −9.3%_, −9.2%\*; cold −18.4%, −5.7%,
   −11.6%. **Win.**
-- z36-i51200: 445 → 419 ms. Runs −6.1%*, −5.8%*, −5.2%*; cold −15.1%, −7.3%,
+- z36-i51200: 445 → 419 ms. Runs −6.1%_, −5.8%_, −5.2%\*; cold −15.1%, −7.3%,
   −7.8%. **Win.**
-- z45-i6400: 409 → 376 ms. Runs −8.6%*, −6.6%, −7.0%*; cold −7.2%, −8.6%,
+- z45-i6400: 409 → 376 ms. Runs −8.6%_, −6.6%, −7.0%_; cold −7.2%, −8.6%,
   −7.6%. **Win.**
-- z48-i800: 699 → 680 ms. Runs −4.2%*, −2.2%, −5.4%*; cold −4.0%, −5.0%,
+- z48-i800: 699 → 680 ms. Runs −4.2%_, −2.2%, −5.4%_; cold −4.0%, −5.0%,
   −3.8%. **Win.**
-- z85-i200: 452 → 431 ms. Runs −9.9%*, −1.2%, −4.1%. Faster in all three but
+- z85-i200: 452 → 431 ms. Runs −9.9%\*, −1.2%, −4.1%. Faster in all three but
   significant in only one.
 - Heavy and deep cases are flat and never significant: z48-i20000 −1.7%,
   −4.2%, −3.9%; z28 +0.6%, −0.9%, −0.1%; z47 +0.5%, +1.0%, −1.1%; z48-i48000
@@ -2803,6 +2839,7 @@ Base → exp medians across the three runs, with the change in each run:
 
 **Real-user check (fresh browser process per load, no DevTools).** One warm
 profile, base-dist vs exp-dist on z20, 12 loads each at load 2.3:
+
 - pool ready 218 → 195 ms;
 - first tile 246 → 214 ms;
 - last tile 422 → 394 ms (−28 ms, −6.6%).
@@ -2850,6 +2887,7 @@ light tiles cost less than that at Liftoff, skipping the warmup should cut
 the adversarial review, `createPool` sent it on every spawn except the
 page-load spawn of a light direct view at supersampling ≤ 2. The review's
 findings, all fixed in the measured build:
+
 - Respawns after a settings change ran in parallel with the 350 ms debounce,
   so skipping there saved nothing and left the next tiles on Liftoff. They now
   always warm.
@@ -2861,26 +2899,28 @@ Gates passed on the first commit: typecheck, lint, format:check, test (87
 cargo tests), build, verify-e2e 8/8.
 
 **Measurement (decomposition probes, 1-minute load 3.3–3.9, AC power).**
+
 - Real light case grid-z20-i1600, 9 rounds. The A/A pair was clean (−3.3%,
   not flagged):
 
-  | variant | median | cold |
-  |---|---|---|
-  | base-dist | 276 ms | 364 ms |
+  | variant    | median | cold   |
+  | ---------- | ------ | ------ |
+  | base-dist  | 276 ms | 364 ms |
   | base-dist2 | 267 ms | 328 ms |
-  | exp-dist | 297 ms | 363 ms |
+  | exp-dist   | 297 ms | 363 ms |
 
   exp-dist is +7.3% vs base-dist.
+
 - Border-dense light stress set (seahorse valley z14 at i2000/i1000/i500, cusp
-  z20 at i2000), 7 rounds. The A/A pair flagged z14-i500 (−3.6%*), so treat
+  z20 at i2000), 7 rounds. The A/A pair flagged z14-i500 (−3.6%\*), so treat
   this run as indicative only. Exp vs base:
-  - i2000: +3.9%*
+  - i2000: +3.9%\*
   - i1000: +4.0%
   - i500: −3.5% (the A/A pair moved by the same −3.6%, so nothing gained)
-  - cusp i2000: +6.4%*
+  - cusp i2000: +6.4%\*
 
 **Verdict: negative, settled.** No formal three-invocation verdict was taken:
-both probes point the same way, and the real light case is ~20 ms *slower*.
+both probes point the same way, and the real light case is ~20 ms _slower_.
 The warmup pays for itself even at light budgets. The light tiles' Liftoff
 time exceeds the ~15 ms the warmup costs. The likely reason is that the
 warmup's tier-up trigger lets TurboFan code arrive during the first wave,
@@ -2910,6 +2950,7 @@ Decisions (Ross, 2026-11-12):
   without a hold, as long as the deployed site always works well and is
   not buggy. GPU-lane ships inside this policy are pre-approved, gated by
   improve-performance's "GPU ship gates":
+
   - both lanes pass the correctness and verify-e2e checks;
   - a no-adapter run and an injected GPU failure both fall back to wasm
     cleanly;
@@ -2961,6 +3002,7 @@ output and speed on other vendors are unmeasured.
 
 **G1, harness — shipped to `main` (4748476 and this commit; bench and skill
 files only).**
+
 - run-e2e runs the gpu-probe inside the browser it times with (on a separate
   origin, page closed before timing), records `meta.gpu`, and refuses to time
   without a hardware adapter. `--no-gpu` (Chrome `--disable-gpu`) times the
@@ -2972,6 +3014,7 @@ files only).**
 
 **G2 skeleton — branch `perf/gpu-lane-skeleton` (976dc59, c0f03fe,
 d947b07; pushed, not shipped).**
+
 - `client/js/gpu.js` is a lazy chunk, loaded only when the lane is on. It
   uses one device per worker. Its WGSL kernel reproduces
   `calculate_escape_iterations_quadratic`: z0 = c, `|z|² < 9`, and the
@@ -3001,6 +3044,7 @@ d947b07; pushed, not shipped).**
     `--force` (ignore the cutoff) and `--holdout N [--seed S]`.
 
 **Precision findings (gpu-check, statistical tier vs anchor @3517e56).**
+
 - **Plain f32 fails even at zoom 2**: 4/6 covered corpus cases, including
   syn-direct-z3-home and user-z2.
   - The failure is a delta-sign imbalance: a one-directional shift, mostly
@@ -3036,6 +3080,7 @@ d947b07; pushed, not shipped).**
   - grid-z28 is outside that coverage.
 
 **Lane gates on the branch (gpu-dist, 1600×900, 45 tiles each, 0 errors).**
+
 - typecheck, lint, format:check, test and build pass.
 - verify-e2e passes 8/8 after the review fixes. The later df32 change
   touches only the lazy GPU chunk; lane-check re-ran on it.
@@ -3051,26 +3096,27 @@ d947b07; pushed, not shipped).**
 systematic output differences and no change to production behaviour. Its
 concurrency analysis: the threads pool runs one task per worker, and
 `configureLane` completes before the worker takes any tile. Fixed:
+
 - buffer capacity was recorded before allocation, outside an error scope;
 - dispatch work was unbounded (the pixel and pixels × budget caps above);
 - run-e2e never checked that `:gpu` tiles came from the GPU;
 - lane-check missed errored tiles and console errors;
 - the warmup ran a loop-free all-escaping view (now a boundary view at
   200px).
-One bug the review missed, found while fixing: `{ ...created }` copied the
-lane's `usable` getter as a frozen `true`, so a lost device never turned the
-lane off. The lane object is now kept as is. Dismissed: the ~5 KB precache
-growth.
+  One bug the review missed, found while fixing: `{ ...created }` copied the
+  lane's `usable` getter as a frozen `true`, so a lost device never turned the
+  lane off. The lane object is now kept as is. Dismissed: the ~5 KB precache
+  growth.
 
 **Indicative timing (busy machine, 5 rounds; void as a verdict;
 `gpu-dist:wasm` → `gpu-dist:gpu`, lane forced on):**
 
-| view | wasm → GPU | change |
-|---|---|---|
-| adhoc z5-i500 | 165 → 153 ms | −7% |
-| adhoc z9-i2000 | 169 → 203 ms | +20% |
-| adhoc z11-i20000 | 336 → 570 ms | +70% |
-| grid-z20-i1600 | 287 → 315 ms | +10% |
+| view             | wasm → GPU   | change |
+| ---------------- | ------------ | ------ |
+| adhoc z5-i500    | 165 → 153 ms | −7%    |
+| adhoc z9-i2000   | 169 → 203 ms | +20%   |
+| adhoc z11-i20000 | 336 → 570 ms | +70%   |
+| grid-z20-i1600   | 287 → 315 ms | +10%   |
 
 The earlier f32 kernel was 12% and 7% faster on z9 and z11. **df32 with
 barriers is correct but slower than the f64 wasm kernels**, so the lane must
@@ -3082,14 +3128,15 @@ first dispatch did not show up as a startup cost (cold times tracked warm).
 **What this means for G3 (re-ranked).** Perturbation with **plain f32
 deltas** around a reference orbit should be both fast and accurate where it
 matters:
+
 - the delta error is relative to the delta, about 24 sub-pixel bits at any
   depth;
 - f64 direct has 53 − log2(1/spacing) sub-pixel bits: 24 at z24, 20 at z28.
-So f32 perturbation should beat f64 direct precision from about z24 down, at
-plain-f32 speed, which is exactly the range df32 could not reach and where
-the heavy cases sit. df32 direct stays a candidate only for z ≤ 24 views,
-and only if one GPU owner or batched dispatches remove the per-worker
-overhead (measure first).
+  So f32 perturbation should beat f64 direct precision from about z24 down, at
+  plain-f32 speed, which is exactly the range df32 could not reach and where
+  the heavy cases sit. df32 direct stays a candidate only for z ≤ 24 views,
+  and only if one GPU owner or batched dispatches remove the per-worker
+  overhead (measure first).
 
 **Verdict builds are ready (machine-local, reuse them).** The branch is
 rebased onto ff73d47, the merge base. `base-dist` and `base-dist2` were built
@@ -3103,10 +3150,11 @@ build path and the temp worktree path is longer. A size or code-layout
 difference like that would confound the A/B.
 
 **Next run.**
+
 1. On a quiet machine (rebuild only if `origin/main` has moved past
    ff73d47 or the branch has changed):
    - take three verdict invocations of `run-e2e --variants
-     base-dist,base-dist2,exp-dist` over grid-regression, with the lane off;
+base-dist,base-dist2,exp-dist` over grid-regression, with the lane off;
    - the gate is "uncovered views byte-identical and as fast". If it holds,
      the lane code ships switched off, together with the two-lane smoke test.
 2. Decompose GPU tile time inside the e2e span: device and pipeline at
@@ -3127,6 +3175,7 @@ at 1-minute load ≤ 4.0; a Time Machine backup and a VM came and went, but no
 A/A pair flagged any case. Every GPU number here comes from one Apple GPU.
 
 **What ships.** Branch `perf/gpu-lane-skeleton`, rebased onto 7a148a5:
+
 - the WebGPU lane: `client/js/gpu.js` (lazy df32 chunk) and the routing in
   worker.js;
 - the localhost-only forced-lane switch (`renderLane.ts`);
@@ -3137,6 +3186,7 @@ A/A pair flagged any case. Every GPU number here comes from one Apple GPU.
 the "land lane code turned off" step of the 2026-11-12 policy.
 
 **Builds.** All three were built with `--ref`:
+
 - `base-dist` and `base-dist2` at the merge base 7a148a5;
 - `exp-dist` at 06127ff.
 
@@ -3148,6 +3198,7 @@ gpu chunk, an accepted cost.
 **Verdict.** Three invocations of `run-e2e --variants
 base-dist,base-dist2,exp-dist`, full grid-regression corpus, 5 rounds, 1600×900
 (results/e2e-gpuoff-v{1,2,3}.json).
+
 - A/A: no case flagged in any run.
 - exp-dist: no case significant in any run, in either direction.
 - exp-dist rendered 0 GPU tiles on every pass. That is direct evidence that a
@@ -3156,18 +3207,18 @@ base-dist,base-dist2,exp-dist`, full grid-regression corpus, 5 rounds, 1600×900
 Medians across the three runs, base → exp. Cold change is listed per run
 (v1 / v2 / v3).
 
-| case | base → exp | change | cold v1 / v2 / v3 |
-|---|---|---|---|
-| grid-z47-i50000 | 45334 → 44982 ms | −0.8% | −2.1 / +0.8 / −7.5% |
-| grid-z48-i48000 | 15359 → 15438 ms | +0.5% | +0.1 / −1.9 / +0.8% |
-| grid-z28-i50000 | 3212 → 3251 ms | +1.2% | −0.5 / +2.6 / −2.7% |
-| grid-z48-i20000 | 1759 → 1803 ms | +2.5% | +3.4 / −0.7 / −8.5% |
-| grid-z259-i1600 | 1084 → 1098 ms | +1.3% | +7.3 / −9.1 / −1.6% |
-| grid-z48-i800 | 710 → 720 ms | +1.5% | −7.3 / −1.0 / −2.3% |
-| grid-z85-i200 | 462 → 466 ms | +0.8% | −4.6 / +2.5 / −2.5% |
-| grid-z36-i51200 | 447 → 445 ms | −0.5% | −17.9 / −3.0 / −19.8% |
-| grid-z45-i6400 | 396 → 399 ms | +0.9% | +1.1 / −0.8 / +4.3% |
-| grid-z20-i1600 | 263 → 267 ms | +1.3% | −1.0 / −2.0 / −3.9% |
+| case            | base → exp       | change | cold v1 / v2 / v3     |
+| --------------- | ---------------- | ------ | --------------------- |
+| grid-z47-i50000 | 45334 → 44982 ms | −0.8%  | −2.1 / +0.8 / −7.5%   |
+| grid-z48-i48000 | 15359 → 15438 ms | +0.5%  | +0.1 / −1.9 / +0.8%   |
+| grid-z28-i50000 | 3212 → 3251 ms   | +1.2%  | −0.5 / +2.6 / −2.7%   |
+| grid-z48-i20000 | 1759 → 1803 ms   | +2.5%  | +3.4 / −0.7 / −8.5%   |
+| grid-z259-i1600 | 1084 → 1098 ms   | +1.3%  | +7.3 / −9.1 / −1.6%   |
+| grid-z48-i800   | 710 → 720 ms     | +1.5%  | −7.3 / −1.0 / −2.3%   |
+| grid-z85-i200   | 462 → 466 ms     | +0.8%  | −4.6 / +2.5 / −2.5%   |
+| grid-z36-i51200 | 447 → 445 ms     | −0.5%  | −17.9 / −3.0 / −19.8% |
+| grid-z45-i6400  | 396 → 399 ms     | +0.9%  | +1.1 / −0.8 / +4.3%   |
+| grid-z20-i1600  | 263 → 267 ms     | +1.3%  | −1.0 / −2.0 / −3.9%   |
 
 The small positive medians are inside each case's threshold (3.0–12.7%) in
 every run, and the A/A pair shows the same spread (+0.3% to +2.9% on light
@@ -3176,6 +3227,7 @@ switched-off lane is "uncovered views byte-identical and as fast", and it
 holds.
 
 **Gates (this run, on the rebased branch).**
+
 - client: typecheck, lint, format:check, test (cargo tests included: 87 pass,
   4 ignored) and build all pass.
 - `npm run verify-e2e` passes 8/8 on the fresh client/dist.
@@ -3197,19 +3249,22 @@ holds.
 **Second adversarial review** (fresh opus agent, read-only; the full diff,
 including the df32 commit the first review never saw). Its verdict: nothing
 changes what production does with the lane off. Two caveats, both accepted:
+
 - every tile canvas now carries `data-lane="wasm"`, and every response
   carries `lane`. Nothing reads them in production.
 - the service worker precaches gpu.js, so production downloads it once and
   never runs it. "Production does not fetch the chunk" (2026-11-13) was
-  wrong; production does not *execute* it.
+  wrong; production does not _execute_ it.
 
 Fixed in this ship (harness only):
+
 - gpu-check now exits 1 when no covered case was judged, so a "0/0 pass" no
   longer passes.
 - run-e2e now warns when a `:gpu` pass rendered fewer GPU tiles than tiles,
   instead of only when every pass rendered none.
 
 **Must fix before any view turns the lane on** (now in backlog G2):
+
 1. `gpu.js` two-product relies on `fma()` being fused. WGSL allows an
    unfused fma, and Dawn on D3D can lower it to `mad`. That silently drops
    the multiply to f32 precision. Fix: Dekker split with barriers, or a
@@ -3224,6 +3279,7 @@ Fixed in this ship (harness only):
    it against about 2 s, then fall back to wasm.
 
 Also noted:
+
 - counts are stored as f32 subnormal bit patterns, which a backend that
   flushes subnormals would zero; use a u32 binding;
 - GPU tiles report tier 0, so the overlay shows them as Direct;
@@ -3233,6 +3289,7 @@ Also noted:
 - gpu-check does not compare minIter/maxIter.
 
 **Next run.**
+
 1. Verify this deploy if the post-push check below did not finish.
 2. G2 item 2 from 2026-11-13: decompose GPU tile time inside the e2e span
    (device and pipeline at spawn, then submit, kernel, readback and recolor),
@@ -3242,6 +3299,7 @@ Also noted:
 Fix items 1–3 above in whichever change first turns the lane on.
 
 **Deploy check (2026-11-14, after pushing b6aecfb).**
+
 - Before the push, the live smoke test passed with the GPU and with
   `--no-gpu`.
 - After the push, the live service worker did not change in over 50 minutes
@@ -3255,15 +3313,17 @@ Fix items 1–3 above in whichever change first turns the lane on.
   - `docker build --platform linux/amd64` of the repo Dockerfile at b6aecfb
     succeeds;
   - the resulting nginx image, served on localhost, passes `smoke-live
-    --expect-lane wasm` both with the GPU and with `--no-gpu` (54/54 tiles on
+--expect-lane wasm` both with the GPU and with `--no-gpu` (54/54 tiles on
     `lane=wasm`, no page errors).
 
 **Two findings for Ross about the deploy environment** (not changed here):
+
 1. **The Coolify deploy appears stalled since 11 Nov.** Check its build log
    or its webhook. This ship (lane switched off, no visible change) is not
    live until it redeploys.
 2. **The Dockerfile copies `Cargo.toml` but not `Cargo.lock`.** Production
    therefore re-resolves crates at every build:
+
    - the image compiled wasm-bindgen 0.2.130, against 0.2.100 in Cargo.lock,
      so the deployed bytes are not the benchmarked bytes;
    - on arm64 the floated wasm-bindgen's prebuilt CLI needs glibc 2.38,
@@ -3292,6 +3352,7 @@ still Wed 11 Nov 18:34 GMT, so b6aecfb (lane switched off) is **still not
 deployed**. `perf/gpu-lane-skeleton` stays until a deploy is observed.
 
 **New bench tools (bench only; client unchanged):**
+
 - `src/gpu-decompose.mjs`: loads client/js/gpu.js with in-memory timing
   patches (each patch point must match exactly once). It times lane
   start-up, per-tile prep / wait (kernel + copy + mapAsync) / smoothing /
@@ -3320,13 +3381,13 @@ deployed**. `perf/gpu-lane-skeleton` stays until a deploy is observed.
 **1. Decomposition of the shipped df32 lane** (gpu-decompose, 5 rounds,
 45 tiles of 200 px; results/gpu-decompose-v1.json). Times are ms.
 
-| view | wasm pool (7) | GPU, device per worker (7) | one owner, all in flight | one-tile wait | fixed round trip |
-|---|---|---|---|---|---|
-| z5-i500 | 29 | 35 | 60 | 2.8 | 2.8 |
-| z9-i2000 | 43 | 54 | 68 | 2.8 | 2.8 |
-| z11-i20000 | 90 | 343 | 339 | 2.9 | 2.8 |
-| grid-z20-i1600 | 113 | 182 | 188 | 6.3 | 2.8 |
-| z24-i5000 | 91 | 583 | 569 | 17.5 | 2.8 |
+| view           | wasm pool (7) | GPU, device per worker (7) | one owner, all in flight | one-tile wait | fixed round trip |
+| -------------- | ------------- | -------------------------- | ------------------------ | ------------- | ---------------- |
+| z5-i500        | 29            | 35                         | 60                       | 2.8           | 2.8              |
+| z9-i2000       | 43            | 54                         | 68                       | 2.8           | 2.8              |
+| z11-i20000     | 90            | 343                        | 339                      | 2.9           | 2.8              |
+| grid-z20-i1600 | 113           | 182                        | 188                      | 6.3           | 2.8              |
+| z24-i5000      | 91            | 583                        | 569                      | 17.5          | 2.8              |
 
 - **Fixed costs are small.** Lane start-up is adapter ~2–5 ms, device
   ~0.5–1.3 ms and pipeline ~3–4 ms per worker. A 7-worker GPU pool spawns in
@@ -3351,13 +3412,13 @@ kernel's own escape counts, interior pixels included at full budget; wasm
 times its own shortcuts, so compare wasm by wall time;
 results/gpu-throughput-v1…v4.json). Wall time for 45 tiles, in ms:
 
-| view | wasm pool (7) | df32 | f32 direct (speed only) | f32 perturb | G3 prototype (hi/lo orbit + f64 smoothing) |
-|---|---|---|---|---|---|
-| z9-i20000 | 64–67 | 239–248 | 367 | 536–548 | 628–651 |
-| z11-i20000 | 92–102 | 332–367 | 204 | 297–304 | 360–363 |
-| grid-z20-i1600 | 113–127 | 171–184 | 38 | 51 | 96–107 |
-| z24-i5000 | 85–92 | 594–600 | 108 | 167 | 210 |
-| grid-z28-i50000 | 3072–3544 | 7610–8077 | 1186 | 2233–2242 | **3010–3067** |
+| view            | wasm pool (7) | df32      | f32 direct (speed only) | f32 perturb | G3 prototype (hi/lo orbit + f64 smoothing) |
+| --------------- | ------------- | --------- | ----------------------- | ----------- | ------------------------------------------ |
+| z9-i20000       | 64–67         | 239–248   | 367                     | 536–548     | 628–651                                    |
+| z11-i20000      | 92–102        | 332–367   | 204                     | 297–304     | 360–363                                    |
+| grid-z20-i1600  | 113–127       | 171–184   | 38                      | 51          | 96–107                                     |
+| z24-i5000       | 85–92         | 594–600   | 108                     | 167         | 210                                        |
+| grid-z28-i50000 | 3072–3544     | 7610–8077 | 1186                    | 2233–2242   | **3010–3067**                              |
 
 - **df32 costs 5–8× plain f32 per iteration** (z24: 9.9 vs 55 Giter/s;
   grid-z28: 9.3 vs 60). The df32 multiply, plus opaque barriers on every
@@ -3391,13 +3452,13 @@ results/gpu-throughput-v1…v4.json). Wall time for 45 tiles, in ms:
 start, gpu-probe exit 0; 5 rounds; results/gpu-throughput-quiet.json). The
 busy-run picture holds:
 
-| view | wasm pool (7) | G3 prototype, no periodicity | per-iteration periodicity | stride 32 |
-|---|---|---|---|---|
-| z9-i20000 | 69 ms | 541 | **201** | 739 |
-| z11-i20000 | 91 | 307 | 299 | 423 |
-| grid-z20-i1600 | 108 | **92** | 105 | 96 |
-| z24-i5000 | 79 | 166 | 220 | 227 |
-| grid-z28-i50000 | 3438 | **3043 (−11%)** | 4951 | 4090 |
+| view            | wasm pool (7) | G3 prototype, no periodicity | per-iteration periodicity | stride 32 |
+| --------------- | ------------- | ---------------------------- | ------------------------- | --------- |
+| z9-i20000       | 69 ms         | 541                          | **201**                   | 739       |
+| z11-i20000      | 91            | 307                          | 299                       | 423       |
+| grid-z20-i1600  | 108           | **92**                       | 105                       | 96        |
+| z24-i5000       | 79            | 166                          | 220                       | 227       |
+| grid-z28-i50000 | 3438          | **3043 (−11%)**              | 4951                      | 4090      |
 
 - df32 is 9.3–12 Giter/s, against 60–68 for f32 direct.
 - grid-z20 is also slightly faster than wasm without periodicity (92 vs
@@ -3409,6 +3470,7 @@ busy-run picture holds:
 
 **3. Precision: f32 perturbation against the anchor, and against the
 truth.**
+
 - gpu-check `--module /bench/page/gpu-perturb.js`, fixed corpus, z13–z45:
   - **user-z28-543f9cfa passes** (5028/4911 balanced flips, the FMA lane's
     re-roll class). df32 direct could not reach z28 at all.
@@ -3428,17 +3490,17 @@ truth.**
 - **gpu-truth settles which side is biased** (400–600 sampled escapers per
   view; "exact" means equal to the f32-rounded truth):
 
-  | view | anchor exact, signs | GPU exact, signs |
-  |---|---|---|
-  | hold-z28-031d9444 | 398/400, +0/−2 | 357/400, +24/−19 |
-  | hold-z30-38f46158 | 598/600, +0/−2 | 553/600, +24/−23 |
-  | hold-z31-4ec8173a | 499/600, +41/−60 | 290/600, +168/−142 |
-  | hold-z32-71860576 (needle) | 96/400, +194/−110 | 123/400, +156/−121 |
-  | hold-z35-5359dffd (needle) | 82/400, +118/−200 | 278/400, +60/−62 |
-  | user-z38-ca7e190c | 399/400 | 392/400 |
-  | hold-z41-bcbbf087 | 11/400, +259/−130 | 395/400, +2/−3 |
-  | user-z44-b1cf403c | 186/400, +140/−74 | 399/400, +0/−1 |
-  | grid-z45 view (i6400) | 4/400, 132 counts moved | 190/400, 58 counts moved |
+  | view                       | anchor exact, signs     | GPU exact, signs         |
+  | -------------------------- | ----------------------- | ------------------------ |
+  | hold-z28-031d9444          | 398/400, +0/−2          | 357/400, +24/−19         |
+  | hold-z30-38f46158          | 598/600, +0/−2          | 553/600, +24/−23         |
+  | hold-z31-4ec8173a          | 499/600, +41/−60        | 290/600, +168/−142       |
+  | hold-z32-71860576 (needle) | 96/400, +194/−110       | 123/400, +156/−121       |
+  | hold-z35-5359dffd (needle) | 82/400, +118/−200       | 278/400, +60/−62         |
+  | user-z38-ca7e190c          | 399/400                 | 392/400                  |
+  | hold-z41-bcbbf087          | 11/400, +259/−130       | 395/400, +2/−3           |
+  | user-z44-b1cf403c          | 186/400, +140/−74       | 399/400, +0/−1           |
+  | grid-z45 view (i6400)      | 4/400, 132 counts moved | 190/400, 58 counts moved |
 
   - **Up to ~z31 the f64-direct anchor is the more precise side.** The GPU
     lane carries a small, mostly balanced error there: f32 pixel deltas and
@@ -3458,8 +3520,8 @@ truth.**
       (+182/−153);
     - z29 8976c036: anchor 552/600 exact (+23/−25), df32 219/600
       (+163/−218).
-    df32's ~48-bit mantissa runs out before f64's does. The 2^-29 cutoff
-    stands.
+      df32's ~48-bit mantissa runs out before f64's does. The 2^-29 cutoff
+      stands.
   - Sample caveat: pixels are drawn from anchor escapers, so GPU-interior
     flips are counted but anchor-interior ones are not. On long chaotic
     orbits (grid-z28 at 50k) both sides re-roll against the truth, and the
@@ -3470,6 +3532,7 @@ gate, the statistical tier against the f64-direct anchor, cannot pass a
 perturbation-depth GPU lane at z ≳ 32. That is not because the lane is
 wrong: gpu-truth shows it beating the anchor there. The z32+ heavies are
 G3's targets (grid-z36, z45/z46, the pf64 grids). Options:
+
 - (a) Judge perturbation-depth GPU tiles against a reference that is
   accurate at depth. Either render the pinned anchor sha through the wasm
   perturbation path at those depths (exact dc, f64 deltas), or gate on
@@ -3490,6 +3553,7 @@ carries the small error itself (table above), so its passes against the
 anchor there are close calls.
 
 **Next run.**
+
 1. Verify the deploy (still none since 11 Nov). Delete
    `perf/gpu-lane-skeleton` once a deploy of b6aecfb or later is live and
    smoke-tested.
@@ -3540,17 +3604,18 @@ the state one iteration earlier, so it could detect only fixed points
 entry, is why stride 32 detected almost nothing. With the bug fixed,
 strided checks detect cycles but are still no cheaper:
 
-| view (interior) | none | per-iteration (old shape) | stride 4 (fixed) | stride 32 (fixed) |
-|---|---|---|---|---|
-| z9-i20000 (54%) | 547 | 196 | 201 | 373 |
-| z24-i5000 (61%) | 177 | 215 | 225 | 276 |
-| grid-z28-i50000 (16%) | 2530 | 4219 | 4128 | 4036 |
+| view (interior)       | none | per-iteration (old shape) | stride 4 (fixed) | stride 32 (fixed) |
+| --------------------- | ---- | ------------------------- | ---------------- | ----------------- |
+| z9-i20000 (54%)       | 547  | 196                       | 201              | 373               |
+| z24-i5000 (61%)       | 177  | 215                       | 225              | 276               |
+| grid-z28-i50000 (16%) | 2530 | 4219                      | 4128             | 4036              |
 
 ms, 5 rounds (results/gpu-periodicity-v2.json). Even stride 32, which runs
 the compare on 1 iteration in 32, costs grid-z28 +60%. So the tax comes
 from the check being in the loop at all, not from the compares it runs.
 
 **2. What does not help, on grid-z28 (none: ~2500 ms):**
+
 - index-first compare (`n == savedN` before the floats): slower everywhere
   (z28 4916 vs 4342 ms for the plain per-iteration check);
 - deferred start (no saves or compares before iteration 256 or 1024):
@@ -3558,6 +3623,7 @@ from the check being in the loop at all, not from the compares it runs.
 - comparing dz as bits instead of as floats: no change.
 
 **3. What does help: loop shape.**
+
 - Peel the uncounted first step out of the loop (no `first` flag) and save
   at power-of-two i (no `nextSave` counter): z28 4201 → 3516 ms.
 - Retire a cycle by setting i to the budget and letting the loop's own
@@ -3569,9 +3635,10 @@ from the check being in the loop at all, not from the compares it runs.
   141 ms).
 
 **4. Hi/lo orbit: the lo part is needed only in the multiplier.** The
-step reads Z_n as hi + lo in two places: the multiplier t = 2Z + dz and
-z = Z_{n+1} + dz. The 2026-11-15 note said lo matters where Z meets dz.
+step reads Z*n as hi + lo in two places: the multiplier t = 2Z + dz and
+z = Z*{n+1} + dz. The 2026-11-15 note said lo matters where Z meets dz.
 Measured per site:
+
 - **lo dropped from the multiplier** (gpu-check, fixed corpus): 4/8 pass.
   user-z38 fails with +2077/−921, the hi-only orbit's signature from
   2026-11-15. user-z28 fails on interior fraction (0.650%, budget 0.5%).
@@ -3588,13 +3655,13 @@ Measured per site:
 **Final take** (load 2.9 at the start, 5 rounds,
 results/gpu-periodicity-v5.json; ms for 45 tiles):
 
-| view | wasm pool (7) | G3 no periodicity | **G3 new default** (branchless, lo in multiplier only) | G3 as of 2026-11-15 (quiet re-take) |
-|---|---|---|---|---|
-| z9-i20000 | 57 | 521 | **126** | 201 |
-| z11-i20000 | 84 | 299 | **179** | 299 |
-| grid-z20-i1600 | 105 | 96 | **88** | 105 |
-| z24-i5000 | 83 | 165 | **134** | 220 |
-| grid-z28-i50000 | 2847 | 2426 | **2824** | 4951 |
+| view            | wasm pool (7) | G3 no periodicity | **G3 new default** (branchless, lo in multiplier only) | G3 as of 2026-11-15 (quiet re-take) |
+| --------------- | ------------- | ----------------- | ------------------------------------------------------ | ----------------------------------- |
+| z9-i20000       | 57            | 521               | **126**                                                | 201                                 |
+| z11-i20000      | 84            | 299               | **179**                                                | 299                                 |
+| grid-z20-i1600  | 105           | 96                | **88**                                                 | 105                                 |
+| z24-i5000       | 83            | 165               | **134**                                                | 220                                 |
+| grid-z28-i50000 | 2847          | 2426              | **2824**                                               | 4951                                |
 
 - The per-iteration check now costs +16% on the heavy escaper grid and
   still cuts interior-heavy views 4×. With it on, G3 ties wasm on grid-z28
@@ -3612,6 +3679,7 @@ negative on this GPU. `bench/page/gpu-perturb.js` keeps only the strided
 shape (for `periodicity` 0 or N > 1) and the branchless one.
 
 **Next run.**
+
 1. Verify the deploy (none since 11 Nov). Delete `perf/gpu-lane-skeleton`
    once a deploy of b6aecfb or later is live and smoke-tested.
 2. Interior handling for G3 (now the top G3 speed item): measure a
@@ -3638,6 +3706,7 @@ Wed 11 Nov 18:34 GMT. b6aecfb and everything since are still not deployed.
 `perf/gpu-lane-skeleton` (merged) stays until a deploy is observed.
 
 **What was built (bench only).**
+
 - `bench/page/gpu-perturb.js`: the G3 prototype has a GPU Mariani–Silver
   mode. `marianiTree` builds a static rect tree per tile shape.
 - Each wave is one `ring` dispatch: it computes that level's scheduled
@@ -3659,15 +3728,15 @@ Wed 11 Nov 18:34 GMT. b6aecfb and everything since are still not deployed.
   to judge another build in the anchor's place.
 
 **Results** (ms for 45 tiles of 200 px; one GPU owner with every tile in
-flight; median of 7 rounds unless noted; results/gpu-mariani-*.json):
+flight; median of 7 rounds unless noted; results/gpu-mariani-\*.json):
 
-| view (interior) | wasm (7) | brute force, branchless | wasm's tree | blocks 20 | blocks 20, no periodicity | **blocks 20, periodicity in ring wave only** |
-|---|---|---|---|---|---|---|
-| z9-i20000 (54%) | 56 | 125 | 206 | 115 | 179 | **112** |
-| z11-i20000 (28%) | 86 | 181 | 211 | 141 | 150 | **122** |
-| grid-z20-i1600 (9%) | 106 | 103 | 117 | 100 | 97 | **106** |
-| z24-i5000 (61%) | 84 | 134 | 94 | 68 | 69 | **66** |
-| grid-z28-i50000 (16%) | 2940 | 2714 | 3755 | 2748 | 2464 | **2424** |
+| view (interior)       | wasm (7) | brute force, branchless | wasm's tree | blocks 20 | blocks 20, no periodicity | **blocks 20, periodicity in ring wave only** |
+| --------------------- | -------- | ----------------------- | ----------- | --------- | ------------------------- | -------------------------------------------- |
+| z9-i20000 (54%)       | 56       | 125                     | 206         | 115       | 179                       | **112**                                      |
+| z11-i20000 (28%)      | 86       | 181                     | 211         | 141       | 150                       | **122**                                      |
+| grid-z20-i1600 (9%)   | 106      | 103                     | 117         | 100       | 97                        | **106**                                      |
+| z24-i5000 (61%)       | 84       | 134                     | 94          | 68        | 69                        | **66**                                       |
+| grid-z28-i50000 (16%) | 2940     | 2714                    | 3755        | 2748      | 2464                      | **2424**                                     |
 
 The wasm's-tree column is from results/gpu-mariani-once-v1.json (5 rounds).
 
@@ -3676,6 +3745,7 @@ ring-wave periodicity gives z9 124 → 113 ms, z11 176 → 120 ms, z20 106 → 9
 z24 131 → 79 ms and grid-z28 2429 → 2508 ms (+3%, against −11% with one owner).
 
 What the sweep taught:
+
 1. **wasm's own tree loses on the GPU.** It has six dependent waves per
    tile, and each wave waits for its slowest pixel while the GPU sits mostly
    idle. Seven devices do not hide that: the pool-7 numbers match one owner,
@@ -3701,6 +3771,7 @@ What the sweep taught:
    from the prototype.
 
 **Output.**
+
 - **The fills change nothing the gate can see.**
   - Fixed corpus (gpu-check, z13–z45): blocks 20 gives the same per-case
     result as brute force on every line, 5/8 pass.
@@ -3716,18 +3787,19 @@ What the sweep taught:
 **Deep views** (`--deep`, 1–3 rounds; precision past ~z32 is still held
 for Ross):
 
-| view (interior) | wasm (7) | brute force | blocks 20, ring-wave periodicity |
-|---|---|---|---|
-| grid-z36-i51200 (11%) | 208 | 306 | 296 |
-| grid-z45-i6400 (0%) | 152 | 126 | 129 |
-| grid-z48-i48000 (6%) | **15694** | 1238 | 1247 |
-| grid-z47-i50000 (26%) | **56433** | 2408 | 2315 |
+| view (interior)       | wasm (7)  | brute force | blocks 20, ring-wave periodicity |
+| --------------------- | --------- | ----------- | -------------------------------- |
+| grid-z36-i51200 (11%) | 208       | 306         | 296                              |
+| grid-z45-i6400 (0%)   | 152       | 126         | 129                              |
+| grid-z48-i48000 (6%)  | **15694** | 1238        | 1247                             |
+| grid-z47-i50000 (26%) | **56433** | 2408        | 2315                             |
 
 These two pf64 grids are the "irreducible ~45 s exact work" verdict that
 the 2026-11-12 directive re-opened. With f32 deltas they take 1.2–2.3 s on
 this GPU.
 
 **Precision at pf64 depths: an open question for the next run.**
+
 - At z ≥ 46 the anchor build renders through wasm perturbation, not f64
   direct, so gpu-check can judge these views as they are. With `--force`,
   the prototype passes 4 of 10 corpus views at z47–z48 and fails 6:
@@ -3737,11 +3809,11 @@ this GPU.
   Judged with the current build (`--variant relaxed-now`), the result is
   identical to the anchor's:
 
-  | view | wasm exact, signs, counts moved | GPU exact, signs, counts moved |
-  |---|---|---|
-  | user-z47-953fa585 (300 samples) | 0/293, +46/−247, 69 | 114/293, +80/−99, 16 |
-  | z48-i800 (0.3326…, 0.5745…) | 0/300, +125/−175, 71 | 139/300, +76/−85, 6 |
-  | z48-i20000 (−0.8288…, −0.1890…) | 0/200, +93/−107, 120 | 21/200, +81/−98, 51 |
+  | view                            | wasm exact, signs, counts moved | GPU exact, signs, counts moved |
+  | ------------------------------- | ------------------------------- | ------------------------------ |
+  | user-z47-953fa585 (300 samples) | 0/293, +46/−247, 69             | 114/293, +80/−99, 16           |
+  | z48-i800 (0.3326…, 0.5745…)     | 0/300, +125/−175, 71            | 139/300, +76/−85, 6            |
+  | z48-i20000 (−0.8288…, −0.1890…) | 0/200, +93/−107, 120            | 21/200, +81/−98, 51            |
 
 - At 800 iterations a 208-bit truth cannot have lost its precision to chaos,
   and wasm's deltas are f64. So 0 exact pixels is not plain rounding.
@@ -3764,6 +3836,7 @@ this GPU.
 
 **Verdict:** no ship (prototype only; the G3 gate is still held for Ross,
 see 2026-11-15).
+
 - The prototype's default is now blocks 20 with ring-wave periodicity
   (`mariani: [20], leafPeriodicity: 0`). `mariani: false` gives brute force.
 - G3's speed position on this GPU:
@@ -3775,6 +3848,7 @@ see 2026-11-15).
   per tile, 45 tiles. Fills no longer explain the gap.
 
 **Next run.**
+
 1. Verify the deploy (none since 11 Nov).
 2. Resolve the pf64-vs-truth question above (per-pixel trajectory dump and
    a native Rust replay). It is the precondition for reading any z ≥ 46 GPU
@@ -3815,6 +3889,7 @@ so it cannot serve as the reference there.
   tracking the anchor.
 
 **Consequences.**
+
 - GPU verdicts at z ≥ 46 no longer wait on the pf64-vs-truth question,
   because the GPU is judged against the truth directly. That question
   becomes its own item: a possible accuracy bug in the wasm lane. Fixing
@@ -3823,6 +3898,7 @@ so it cannot serve as the reference there.
   pf64 grids), not just z25–z27.
 
 **Next run.**
+
 1. Verify the deploy (none since 11 Nov).
 2. Build the truth tier into gpu-check (a `--reference truth` mode reusing
    gpu-truth's BigInt iteration, with unbiased sampling). Measure the
@@ -3847,6 +3923,7 @@ a deploy after 11 Nov has been observed. `perf/gpu-lane-skeleton` (merged into
 been committed but not pushed; it goes out with this entry.
 
 **What was built (bench only).**
+
 - `src/truth.mjs`: BigInt truth for tile pixels, on the exact linspace grid
   the lanes render (f64 offsets converted exactly, the step as an exact
   rational), zoom + 160 fraction bits, smoothed exactly as lib.rs
@@ -3881,13 +3958,13 @@ been committed but not pushed; it goes out with this entry.
 plus the fixed corpus, every pixel against truth, anchor vs the G3 default
 kernel:
 
-| spacing (≈ zoom) | views | anchor passes vs truth | anchor closer than GPU |
-|---|---|---|---|
-| 2^-30..-32 (z25–z27) | 21 | 21 | 20 |
-| 2^-33..-37 (z28–z32) | 9 | 9 | 9 |
-| 2^-38 (z33) | 4 | 2 | 1 |
-| 2^-39..-41 (z34–z36) | 8 | 5 | 2 |
-| 2^-42..-50 (z37–z45) | 18 | 6 | 0 |
+| spacing (≈ zoom)     | views | anchor passes vs truth | anchor closer than GPU |
+| -------------------- | ----- | ---------------------- | ---------------------- |
+| 2^-30..-32 (z25–z27) | 21    | 21                     | 20                     |
+| 2^-33..-37 (z28–z32) | 9     | 9                      | 9                      |
+| 2^-38 (z33)          | 4     | 2                      | 1                      |
+| 2^-39..-41 (z34–z36) | 8     | 5                      | 2                      |
+| 2^-42..-50 (z37–z45) | 18    | 6                      | 0                      |
 
 The fixed corpus agrees: user-z37 is the last view where the anchor is both
 exact and level with the GPU. From user-z38 on, the anchor fails against
@@ -3906,6 +3983,7 @@ so it ships within the 2026-11-12 GPU policy. The directive also asked for
 absolute bounds on counts moved and exact share. I propose **none for now**
 (`extraBudgets: null`, report only), because the numbers show that no
 absolute bound separates a re-roll from a defect:
+
 - On user-z28-i50000 the anchor itself differs from truth on 60% of pixels.
   It moves the counts of 45% of sampled escapers and is exact on 43%. The
   GPU differs on 87% and is exact on 5%. Both pass the tier, because both
@@ -3923,6 +4001,7 @@ default kernel, every failing view failed on sign balance alone, and they
 were smooth low-chaos views (zero flips, ±1-ulp deltas). user-z48-85c3859b is
 an example: GPU values one ulp low on 4599 pixels and one ulp high on 2918.
 The emulator finds the cause by rounding one operation at a time:
+
 - **f32 multiplier t = 2Z_hi + (2Z_lo + dz)** (kept in f64: z48-85c goes from
   +10036/−12259 to +10581/−10724, and z85 from +118/−150 to +68/−66);
 - not dc, the products, the dz sum or z = Z + dz (each within noise).
@@ -3937,15 +4016,15 @@ On the real GPU it needed a second opaque barrier: Metal reassociated the sum
 to (a + b) + dc, which drops b coherently again. The emulator's `abfirst` mode
 reproduces that failure (+10239/−11896).
 
-| run | default kernel | split |
-|---|---|---|
-| fixed corpus, `--reference auto` (covered z13–z45) | 6/8 | **8/8** |
-| holdout 2026-11-18b, auto (80 views, z13–z45) | 62/80 | **75/80** (77/80 at −37.5) |
-| — anchor tier (z13–z32) | 50/65 | 60/65 |
-| — truth tier (z33–z45) | 12/15 | 15/15 (19/19 at −37.5) |
-| holdout 2026-11-18, truth tier, z33–z45 (30 views) | 15/30 | **25/30** |
-| holdout 2026-11-18, vs truth, z25–z32 (30 views) | 26/30 | 28/30 |
-| fixed corpus z47–z60 vs truth (13 views, outside coverage) | 10/13 | **13/13** |
+| run                                                        | default kernel | split                      |
+| ---------------------------------------------------------- | -------------- | -------------------------- |
+| fixed corpus, `--reference auto` (covered z13–z45)         | 6/8            | **8/8**                    |
+| holdout 2026-11-18b, auto (80 views, z13–z45)              | 62/80          | **75/80** (77/80 at −37.5) |
+| — anchor tier (z13–z32)                                    | 50/65          | 60/65                      |
+| — truth tier (z33–z45)                                     | 12/15          | 15/15 (19/19 at −37.5)     |
+| holdout 2026-11-18, truth tier, z33–z45 (30 views)         | 15/30          | **25/30**                  |
+| holdout 2026-11-18, vs truth, z25–z32 (30 views)           | 26/30          | 28/30                      |
+| fixed corpus z47–z60 vs truth (13 views, outside coverage) | 10/13          | **13/13**                  |
 
 - GPU A/A: 0 nondeterministic renders across every run above.
 - For reference, the anchor itself passes 13/30 against truth on the z33–z45
@@ -3969,17 +4048,17 @@ reproduces that failure (+10239/−11896).
 **Speed of split** (indicative, load 8–10 at start, no A/A; 45 tiles, one
 GPU owner, median of 5, `results/gpu-split-speed.json`):
 
-| view | default | split | Δ | wasm (7 workers) |
-|---|---|---|---|---|
-| z9-i20000 | 112 | 128 | +15% | 58 |
-| z11-i20000 | 124 | 147 | +19% | 87 |
-| grid-z20-i1600 | 97 | 108 | +11% | 111 |
-| z24-i5000 | 66 | 76 | +16% | 81 |
-| grid-z28-i50000 | 2444 | 2906 | +19% | 2884 |
-| grid-z36-i51200 | 304 | 355 | +17% | 198 |
-| grid-z45-i6400 | 131 | 142 | +9% | 152 |
-| grid-z48-i48000 | 1252 | 1508 | +20% | 15251 |
-| grid-z47-i50000 | 2301 | 2817 | +22% | 44874 |
+| view            | default | split | Δ    | wasm (7 workers) |
+| --------------- | ------- | ----- | ---- | ---------------- |
+| z9-i20000       | 112     | 128   | +15% | 58               |
+| z11-i20000      | 124     | 147   | +19% | 87               |
+| grid-z20-i1600  | 97      | 108   | +11% | 111              |
+| z24-i5000       | 66      | 76    | +16% | 81               |
+| grid-z28-i50000 | 2444    | 2906  | +19% | 2884             |
+| grid-z36-i51200 | 304     | 355   | +17% | 198              |
+| grid-z45-i6400  | 131     | 142   | +9%  | 152              |
+| grid-z48-i48000 | 1252    | 1508  | +20% | 15251            |
+| grid-z47-i50000 | 2301    | 2817  | +22% | 44874            |
 
 - The extra complex multiply costs +9..+22%. On grid-z28 that turns G3's lead
   over wasm into a tie.
@@ -4002,6 +4081,7 @@ probe test) beside `perturb-emulate.mjs f64`, and compare per iteration.
 Fixing it changes wasm-lane output, so the fix itself is held for Ross.
 
 **Adversarial review** (fresh Opus subagent, read only). It confirmed:
+
 - truth's geometry, escape test, counting and smoothing against lib.rs and
   perturbation.rs;
 - the soundness of the interior shortcuts;
@@ -4009,6 +4089,7 @@ Fixing it changes wasm-lane output, so the fix itself is held for Ross.
   and barriers.
 
 Its findings, all fixed:
+
 - `--samples NaN/0` sampled nothing, passed every axis, and could cache an
   empty file under the whole-tile key. It is now validated, the key says
   `all`, the row count is checked, and the cache write is atomic.
@@ -4038,6 +4119,7 @@ the client is unchanged, and so are the anchor, its pin and every budget. The
 truth tier and its −37.5 crossover are in place for G3's verdicts.
 
 **Next run.**
+
 1. Start G3's client port for the truth-tier range (z ≥ 33 at 200 px, in
    pixel spacing): the reference orbit in the worker, the split step, the
    shallow Mariani tree; lane-check; turned off first. The pf64 grids are the
@@ -4058,6 +4140,7 @@ other vendors are unmeasured. The working tree held an untracked
 not touch builds or benchmarks, so it was left alone and not committed.
 
 **What changed (client, lane still off).**
+
 - New `client/js/gpuPerturb.js`: the G3 prototype
   (`bench/page/gpu-perturb.js`) with the options its verdicts were taken
   on: split multiplier step, Z's hi part only in z = Z + dz, branchless
@@ -4083,6 +4166,7 @@ client module against the prototype (`--module /bench/page/gpu-perturb.js
 identical on 40/40 views. GPU A/A: 0 nondeterministic renders.
 
 **Gates.**
+
 - `gpu-check --reference auto` (fixed corpus, client module): 25/25 covered
   cases pass (df32 z ≤ 24 against the anchor; G3 z37–z48 against truth
   for every pixel). Re-run after the review fixes: identical, 44/44 rows.
@@ -4095,14 +4179,14 @@ identical on 40/40 views. GPU A/A: 0 nondeterministic renders.
     decompose it (perturb-emulate, gpu-truth) before any turn-on;
   - hold-z46-53cca7fb: sign +395/−106;
   - hold-z48-9493243b: sign +1842/−1467.
-  These are kernel residuals, not port bugs (the prototype gives the same
-  numbers). They block turning the lane on, not landing it off.
+    These are kernel residuals, not port bugs (the prototype gives the same
+    numbers). They block turning the lane on, not landing it off.
 - lane-check on exp-dist, 45/45 tiles each, 0 page or console errors:
   - all-GPU: z48-i800 (pf64 depth), z38-i13400 (cusp), z5;
   - all-wasm: `lane=wasm`, `--no-gpu`, each of `gpuFail=shader|lost|tile`,
     and an uncovered z28 view.
-  `gpuFail=tile` is all-wasm by design (every render after the first
-  throws; the first is a warmup).
+    `gpuFail=tile` is all-wasm by design (every render after the first
+    throws; the first is a warmup).
 - client typecheck, lint, format:check, test (92 cargo tests pass, 4
   ignored) and build pass; `npm run verify-e2e` 8/8 on the fresh
   client/dist.
@@ -4122,6 +4206,7 @@ anyway. Lesson: for a lane-off or JS-only verdict, build exp-dist with
 **Lane-off verdict.** `run-e2e --variants base-dist,base-dist2,exp-dist`,
 base dists at the merge base a359453, exp-dist at 88cb890, wasm identical.
 Four invocations, load ≤ 4.0 at each start:
+
 - v1 is **void**: its A/A pair flagged grid-z20 (+6.2%), and it used the
   in-tree exp-dist (results/e2e-g3off-v1.json).
 - v2, v3 and v4 are valid (results/e2e-g3off-v{2,3,4}.json): no A/A flag.
@@ -4134,18 +4219,18 @@ Four invocations, load ≤ 4.0 at each start:
 Medians across the three valid runs, base → exp. The cold change is listed
 per run.
 
-| case | base → exp (median of run medians) | change | cold v2 / v3 / v4 |
-|---|---|---|---|
-| grid-z36-i51200 | 437 → 427 ms | -2.5% | -15.4 / -13.7 / -6.6% |
-| grid-z45-i6400 | 383 → 385 ms | 0.6% | -13.7 / -2.4 / -6.3% |
-| grid-z20-i1600 | 259 → 257 ms | -1.0% | -2.1 / 5.9 / 4.0% |
-| grid-z48-i20000 | 1717 → 1735 ms | 1.0% | -8.6 / -4.3 / 5.4% |
-| grid-z47-i50000 | 45614 → 45485 ms | -0.3% | 0.4 / -2.4 / 1.7% |
-| grid-z48-i48000 | 15088 → 15112 ms | 0.2% | -1.3 / 1.2 / 1.2% |
-| grid-z28-i50000 | 3141 → 3216 ms | 2.4% | 0.4 / 2.9 / -0.6% |
-| grid-z259-i1600 | 1072 → 1095 ms | 2.2% | 13.8 / 3.5 / 4.7% |
-| grid-z48-i800 | 713 → 704 ms | -1.4% | -16.8 / -1.7 / -8.0% |
-| grid-z85-i200 | 449 → 444 ms | -1.3% | 8.4 / 2.2 / 3.9% |
+| case            | base → exp (median of run medians) | change | cold v2 / v3 / v4     |
+| --------------- | ---------------------------------- | ------ | --------------------- |
+| grid-z36-i51200 | 437 → 427 ms                       | -2.5%  | -15.4 / -13.7 / -6.6% |
+| grid-z45-i6400  | 383 → 385 ms                       | 0.6%   | -13.7 / -2.4 / -6.3%  |
+| grid-z20-i1600  | 259 → 257 ms                       | -1.0%  | -2.1 / 5.9 / 4.0%     |
+| grid-z48-i20000 | 1717 → 1735 ms                     | 1.0%   | -8.6 / -4.3 / 5.4%    |
+| grid-z47-i50000 | 45614 → 45485 ms                   | -0.3%  | 0.4 / -2.4 / 1.7%     |
+| grid-z48-i48000 | 15088 → 15112 ms                   | 0.2%   | -1.3 / 1.2 / 1.2%     |
+| grid-z28-i50000 | 3141 → 3216 ms                     | 2.4%   | 0.4 / 2.9 / -0.6%     |
+| grid-z259-i1600 | 1072 → 1095 ms                     | 2.2%   | 13.8 / 3.5 / 4.7%     |
+| grid-z48-i800   | 713 → 704 ms                       | -1.4%  | -16.8 / -1.7 / -8.0%  |
+| grid-z85-i200   | 449 → 444 ms                       | -1.3%  | 8.4 / 2.2 / 3.9%      |
 
 None of this is a speed-up, and none was expected: the gate for a
 switched-off lane is "uncovered views byte-identical and as fast", and it
@@ -4160,6 +4245,7 @@ prototype that changes output for any input the client sends; no buffer
 lifetime, leak or concurrency bug (one tile in flight per worker; configureLane
 completes before the worker joins the pool); routing, tier and return shape
 correct; production unchanged. Fixed in this ship:
+
 - a perturbation-pipeline failure used to destroy the device and take df32
   with it; now it costs only perturbation coverage (`covers()`);
 - the perturbation warmup was 64 px and ran only if df32's warmup succeeded;
@@ -4169,6 +4255,7 @@ correct; production unchanged. Fixed in this ship:
 
 Its three risks are the **must-fix list before any view turns G3 on**
 (now in the backlog):
+
 1. dc offsets are f32 from the view origin, and the origin does not move on
    pan, so a tile ≳2^17 px from it quantizes columns coherently (≈2^23 px
    away, half a pixel). Every gated view sits near its origin. Measure, then
@@ -4180,6 +4267,7 @@ Its three risks are the **must-fix list before any view turns G3 on**
    gated.
 
 **Next run.**
+
 1. Decompose hold-z41-c1ae634a's flip blob (perturb-emulate first).
 2. Measure the far-from-origin dc error (must-fix 1) and the worst-case
    split-step dispatch time (must-fix 2).
@@ -4228,6 +4316,7 @@ rebase, dz ≈ −Z) the margin form cancels |Z|²-sized terms (error ~1e-5 vs
 flip counts in its report, and `--far K` (below).
 
 **Gates** (gpu-check `--reference auto`, client module):
+
 - holdout seed 2026-11-19, z33–z60: **35/40** (was 34/40).
   hold-z41-c1ae634a is now **identical to truth**. The other 39 views'
   GPU-vs-truth statistics (exact, signs, flips) are unchanged, number for
@@ -4253,11 +4342,11 @@ while the tile renders the same region (the shift is dyadic, so the new
 origin is an exact decimal), and compares f32 offsets with f64 (`dc64`)
 against truth. Three passing holdout views, `split,margin`:
 
-| view | K = 0 | 64 | 512 | 4096 | 32768 |
-|---|---|---|---|---|---|
-| hold-z41-8440aeca exact / signs | 39721, +121/−158 | 9373, +15276/−15351 | 1261 | 144 | 24, +24557/−15419 |
-| hold-z45-b0cd8af6 exact / flips | 11856, 1/2 | 127, 153/141 | 17, 479/511 | 0, 1609/1556 | 2, 3993/3327 |
-| hold-z48-f59d4319 exact / flips | 22704, 6/15 | 546, 267/255 | 51, 702/652 | 8, 1285/1297 | 1, 1945/2159 |
+| view                            | K = 0            | 64                  | 512         | 4096         | 32768             |
+| ------------------------------- | ---------------- | ------------------- | ----------- | ------------ | ----------------- |
+| hold-z41-8440aeca exact / signs | 39721, +121/−158 | 9373, +15276/−15351 | 1261        | 144          | 24, +24557/−15419 |
+| hold-z45-b0cd8af6 exact / flips | 11856, 1/2       | 127, 153/141        | 17, 479/511 | 0, 1609/1556 | 2, 3993/3327      |
+| hold-z48-f59d4319 exact / flips | 22704, 6/15      | 546, 267/255        | 51, 702/652 | 8, 1285/1297 | 1, 1945/2159      |
 
 With f64 offsets the numbers are the same at every distance (for example
 z45 at K = 64: 128 exact, flips 154/137). **So the backlog's guess was wrong:
@@ -4278,6 +4367,7 @@ Base dists at the merge base fb66237, exp-dist at 9461ea7 (the shipped kernel), 
 `--ref`. The wasm in all three dists is byte-identical (sha-1 checked), so
 the verdict compares client JS only. Load ≤ 4.0 at each start; 0 GPU tiles
 on every pass of every variant.
+
 - v1 (results/e2e-margin-v1.json): valid, no A/A flag, no exp-dist case
   significant.
 - v2 is **void**: its A/A pair flagged grid-z48-i800 (base-dist2 +4.6%).
@@ -4293,24 +4383,25 @@ on every pass of every variant.
 Medians across the three valid runs, base → exp; the cold change per run
 (v1 / v3 / v4):
 
-| case | base → exp | change | cold v1 / v3 / v4 |
-|---|---|---|---|
-| grid-z36-i51200 | 432 → 436 ms | 0.9% | -8.8 / -12.6 / -23.8% |
-| grid-z45-i6400 | 399 → 399 ms | -0.1% | -2.4 / -7.0 / 2.1% |
-| grid-z20-i1600 | 277 → 278 ms | 0.3% | -2.8 / -0.7 / 11.1% |
-| grid-z48-i20000 | 1722 → 1770 ms | 2.8% | -6.6 / 2.3 / -0.8% |
-| grid-z47-i50000 | 44675 → 45037 ms | 0.8% | 0.8 / -2.9 / 0.6% |
-| grid-z48-i48000 | 15119 → 15207 ms | 0.6% | -0.8 / 2.3 / -7.4% |
-| grid-z28-i50000 | 3191 → 3232 ms | 1.3% | -1.0 / 0.8 / -11.0% |
-| grid-z259-i1600 | 1099 → 1113 ms | 1.3% | 0.4 / 9.5 / 8.7% |
-| grid-z48-i800 | 713 → 707 ms | -0.9% | -0.1 / 4.5 / 1.0% |
-| grid-z85-i200 | 468 → 475 ms | 1.5% | -4.3 / -2.6 / -4.4% |
+| case            | base → exp       | change | cold v1 / v3 / v4     |
+| --------------- | ---------------- | ------ | --------------------- |
+| grid-z36-i51200 | 432 → 436 ms     | 0.9%   | -8.8 / -12.6 / -23.8% |
+| grid-z45-i6400  | 399 → 399 ms     | -0.1%  | -2.4 / -7.0 / 2.1%    |
+| grid-z20-i1600  | 277 → 278 ms     | 0.3%   | -2.8 / -0.7 / 11.1%   |
+| grid-z48-i20000 | 1722 → 1770 ms   | 2.8%   | -6.6 / 2.3 / -0.8%    |
+| grid-z47-i50000 | 44675 → 45037 ms | 0.8%   | 0.8 / -2.9 / 0.6%     |
+| grid-z48-i48000 | 15119 → 15207 ms | 0.6%   | -0.8 / 2.3 / -7.4%    |
+| grid-z28-i50000 | 3191 → 3232 ms   | 1.3%   | -1.0 / 0.8 / -11.0%   |
+| grid-z259-i1600 | 1099 → 1113 ms   | 1.3%   | 0.4 / 9.5 / 8.7%      |
+| grid-z48-i800   | 713 → 707 ms     | -0.9%  | -0.1 / 4.5 / 1.0%     |
+| grid-z85-i200   | 468 → 475 ms     | 1.5%   | -4.3 / -2.6 / -4.4%   |
 
 As expected for a switched-off lane: no speed-up and no regression. The
 change touches only the lazy gpuPerturb.js chunk, which no production load
 fetches. wasm sizes are unchanged (407.0 KiB).
 
 **Adversarial review** (fresh Opus agent, read only). No blocking bug.
+
 - NaN/inf: esc can be NaN only when dz is, as dot(z, z) could before.
 - The first peeled step, margin indexing (margins[0] = −9; the escaping
   entry is included), Brent periodicity and the leaf wave are correct.
@@ -4320,6 +4411,7 @@ fetches. wasm sizes are unchanged (407.0 KiB).
   (`covers()` → wasm).
 
 Fixed in this ship:
+
 - the rebase-branch precision corner (above);
 - the emulator's margin is now rounded to f32 and summed in the kernel's
   order;
@@ -4327,6 +4419,7 @@ Fixed in this ship:
   2Z_n).
 
 Recorded, not fixed:
+
 - CPU smoothing still uses the rounded z, so pixels that escape on the same
   step share one smooth fraction. Cosmetic: truth's own fractions vary below
   f32 resolution there.
@@ -4341,6 +4434,7 @@ under the 2026-11-12 GPU policy. No view class is turned on, the wasm output
 is unchanged, and nothing is held.
 
 **Next run.**
+
 1. Must-fix 1 is now a routing question: measure, with gpu-check on shifted
    tiles, the origin distance at which G3 stops passing, then route past it
    to wasm (or prototype per-tile re-referencing and compare).
@@ -4371,11 +4465,11 @@ renders the same region; the shift is dyadic, so exact) on the 2026-11-19
 holdout (40 views, z33–z60), truth tier, the shipped kernel with its
 reference at the view origin:
 
-| K (tiles from origin) | 0 | 1 | 2 | 4 | 8 | 16 | 64 |
-|---|---|---|---|---|---|---|---|
-| views passing | 35/40 | 30/40 | 27/40 | 30/40 | 29/40 | 24/40 | 25/40 |
+| K (tiles from origin)             | 0     | 1     | 2     | 4     | 8     | 16    | 64    |
+| --------------------------------- | ----- | ----- | ----- | ----- | ----- | ----- | ----- |
+| views passing                     | 35/40 | 30/40 | 27/40 | 30/40 | 29/40 | 24/40 | 25/40 |
 | exact pixels (of common escapers) | 62.8% | 50.5% | 43.4% | 36.4% | 29.7% | 23.6% | 15.0% |
-| flips | 3698 | 4660 | 5270 | 6023 | 6952 | 8081 | 11019 |
+| flips                             | 3698  | 4660  | 5270  | 6023  | 6952  | 8081  | 11019 |
 
 Accuracy falls from the first tile away. A first load at 1600×900 already
 has visible tiles up to ~4 tiles from the origin, and the origin moves only
@@ -4391,12 +4485,12 @@ whose block holds the view origin keeps the origin as its reference
 (`referenceTile`). The orbit cache becomes an LRU of 4 (1 with B = 0). gpu.js
 passes the option through createGpuLane.
 
-| reference rule | seed 11-19, K = 0 | K = 1, 2, 4, 16, 32, 64 | seed 11-25, K = 0 | seed 11-25, K = 3 |
-|---|---|---|---|---|
-| view origin (old) | 35/40, 62.8% | see above | 36/40, 63.7% | 23/40, 37.9% |
-| tile centre everywhere (B = 1) | 34/40, 62.8% | 34/40, 62.8% each | 31/40, 63.8% | 31/40, 63.8% |
-| B = 4 | 33/40, 56.9% | — | — | — |
-| **shipped rule: origin in its tile, else tile centre** | **35/40, 62.8%** (= origin, statistic for statistic) | **34/40, 62.8%** (K = 1, 4 run) | **36/40, 63.7%** (= origin) | **31/40, 63.8%** |
+| reference rule                                         | seed 11-19, K = 0                                    | K = 1, 2, 4, 16, 32, 64         | seed 11-25, K = 0           | seed 11-25, K = 3 |
+| ------------------------------------------------------ | ---------------------------------------------------- | ------------------------------- | --------------------------- | ----------------- |
+| view origin (old)                                      | 35/40, 62.8%                                         | see above                       | 36/40, 63.7%                | 23/40, 37.9%      |
+| tile centre everywhere (B = 1)                         | 34/40, 62.8%                                         | 34/40, 62.8% each               | 31/40, 63.8%                | 31/40, 63.8%      |
+| B = 4                                                  | 33/40, 56.9%                                         | —                               | —                           | —                 |
+| **shipped rule: origin in its tile, else tile centre** | **35/40, 62.8%** (= origin, statistic for statistic) | **34/40, 62.8%** (K = 1, 4 run) | **36/40, 63.7%** (= origin) | **31/40, 63.8%**  |
 
 - With per-tile references the output at every distance is identical,
   statistic for statistic, to the same rule at K = 0: accuracy no longer
@@ -4415,6 +4509,7 @@ passes the option through createGpuLane.
 **Must-fix 2 measured: the 2^32 work cap is safe for the split step.** New
 `src/gpu-dispatch.mjs` times single tiles at the cap's edge through the
 client lane, alone and with 7 devices at once (every lane warmed first):
+
 - z47 (grid-z47's view) at budget 100000, work 2^31.9, 2^30.9 escaper
   steps: 149 ms alone, 959 ms with 7. That is ≥ 13.8G steps/s, so a tile
   spending the whole cap would take about 0.3 s alone, inside the ~1 s df32
@@ -4422,8 +4517,8 @@ client lane, alone and with 7 devices at once (every lane warmed first):
 - z48-i100000: 94 / 734 ms;
 - cusp views at z40/z50 (budget 100000) and a 512 px tile at i16384: 44–59 ms
   alone, under 360 ms with 7. Mariani fills them.
-These are GPU times with the orbit built (what a watchdog sees), not tile
-latency. No cap change.
+  These are GPU times with the orbit built (what a watchdog sees), not tile
+  latency. No cap change.
 
 **Per-tile orbit cost (new turn-on item).** A BigInt reference orbit costs
 ~25–55 ms per 50k iterations in node on this (loaded) machine. It is now
@@ -4432,6 +4527,7 @@ dispatches. Not in any timed path yet, because the lane is off. Measure it
 in the first GPU-on e2e run.
 
 **Gates (all on the review-fixed code, 74810e0):**
+
 - `gpu-check --reference auto`, fixed corpus: 25/25 covered cases pass, 0
   nondeterministic renders.
 - Holdouts as in the table, 0 nondeterministic renders in any run.
@@ -4441,8 +4537,8 @@ in the first GPU-on e2e run.
     z38 cusp at i13400, z5;
   - all-wasm with `--expect wasm`: `lane=wasm`, `--no-gpu`, each of
     `gpuFail=shader|lost|tile`, and an uncovered z28 view.
-  (lane-check defaults `--lane` to gpu, so it cannot test a no-parameter
-  load; the e2e verdict runs count GPU tiles for that.)
+    (lane-check defaults `--lane` to gpu, so it cannot test a no-parameter
+    load; the e2e verdict runs count GPU tiles for that.)
 - client typecheck, lint (the 4 existing warnings), format:check, test (92
   cargo tests pass, 4 ignored) and build pass; `npm run verify-e2e` 8/8 on
   the fresh client/dist.
@@ -4458,6 +4554,7 @@ warmup, `shiftOrigin`'s exactness and `payloadArgs` were checked and found
 correct. Its blocking point was evidence: B = 1 lost to the origin at K = 0
 on the fresh seed (31 vs 36/40), which the hybrid rule above answers
 (identical to the origin there). Fixed:
+
 - orbit buffers are allocated inside error scopes and not cached on failure
   (previously an invalid buffer stayed cached for the whole view);
 - `referenceBlock` must be a non-negative integer (a fractional B made the
@@ -4478,23 +4575,24 @@ base-dist,base-dist2,exp-dist --out results/e2e-farref-v1.json`, started
 02:58 at load 3.79 on AC power, adapter `apple / metal-3`. Valid: the A/A
 pair flagged no case, no exp-dist case was significant, and 0 GPU tiles
 rendered on every pass of every variant. It is a weak valid run, though:
+
 - the VM kept running through it, so every time is 30–50% above the
   2026-11-20 runs (grid-z47 68 s vs 45 s);
 - base-dist2's unflagged spreads reach +9.6% (grid-z45).
-If the next two disagree with it, retake it rather than lean on it.
+  If the next two disagree with it, retake it rather than lean on it.
 
-| case | base → exp (v1 medians) | change | cold | A/A (base2) |
-|---|---|---|---|---|
-| grid-z36-i51200 | 562 → 607 ms | 8.0% | 3.4% | 3.1% |
-| grid-z45-i6400 | 552 → 547 ms | -0.9% | -6.4% | 9.6% |
-| grid-z20-i1600 | 371 → 411 ms | 10.8% | 19.7% | 8.2% |
-| grid-z48-i20000 | 2539 → 2432 ms | -4.2% | -2.8% | -6.5% |
-| grid-z47-i50000 | 67926 → 65440 ms | -3.7% | -1.8% | -2.5% |
-| grid-z48-i48000 | 21982 → 22019 ms | 0.2% | -1.7% | 1.1% |
-| grid-z28-i50000 | 4641 → 4671 ms | 0.6% | -2.2% | -4.1% |
-| grid-z259-i1600 | 1558 → 1557 ms | -0.1% | 1.5% | -3.2% |
-| grid-z48-i800 | 1002 → 1007 ms | 0.5% | -17.5% | 4.5% |
-| grid-z85-i200 | 759 → 727 ms | -4.3% | -6.9% | 4.1% |
+| case            | base → exp (v1 medians) | change | cold   | A/A (base2) |
+| --------------- | ----------------------- | ------ | ------ | ----------- |
+| grid-z36-i51200 | 562 → 607 ms            | 8.0%   | 3.4%   | 3.1%        |
+| grid-z45-i6400  | 552 → 547 ms            | -0.9%  | -6.4%  | 9.6%        |
+| grid-z20-i1600  | 371 → 411 ms            | 10.8%  | 19.7%  | 8.2%        |
+| grid-z48-i20000 | 2539 → 2432 ms          | -4.2%  | -2.8%  | -6.5%       |
+| grid-z47-i50000 | 67926 → 65440 ms        | -3.7%  | -1.8%  | -2.5%       |
+| grid-z48-i48000 | 21982 → 22019 ms        | 0.2%   | -1.7%  | 1.1%        |
+| grid-z28-i50000 | 4641 → 4671 ms          | 0.6%   | -2.2%  | -4.1%       |
+| grid-z259-i1600 | 1558 → 1557 ms          | -0.1%  | 1.5%   | -3.2%       |
+| grid-z48-i800   | 1002 → 1007 ms          | 0.5%   | -17.5% | 4.5%        |
+| grid-z85-i200   | 759 → 727 ms            | -4.3%  | -6.9%  | 4.1%        |
 
 None of the changes is significant, including grid-z20's +10.8% (its MADs
 are wide in this run). A second invocation would not have finished before
@@ -4502,6 +4600,7 @@ the run's 3 h 45 min mark (the load was back at 9–12 from the VM and a Time
 Machine backup at 03:52), so timing stops here.
 
 **Next run.**
+
 1. Take invocations 2 and 3 of the lane-off verdict for 74810e0 on the same
    builds: `run-e2e --variants base-dist,base-dist2,exp-dist` (base-dist and
    base-dist2 at fe38f80, exp-dist at 74810e0, wasm sha-1 identical; check
@@ -4524,18 +4623,18 @@ GPU tiles rendered on every pass of every variant in all three runs.
 Medians across the three runs (each variant's per-run median, then the median
 of the three), and the cold change per run (v1 / v2 / v3):
 
-| case | base → exp | change | cold v1 / v2 / v3 |
-|---|---|---|---|
-| grid-z36-i51200 | 562 → 607 ms | +8.0% | +3.4 / −0.5 / −51.8% |
-| grid-z45-i6400 | 552 → 547 ms | −0.9% | −6.4 / +15.7 / +11.8% |
-| grid-z20-i1600 | 371 → 411 ms | +10.8% | +19.7 / +16.1 / +20.4% |
-| grid-z48-i20000 | 2539 → 2450 ms | −3.5% | −2.8 / +1.1 / −6.2% |
-| grid-z47-i50000 | 64666 → 64157 ms | −0.8% | −1.8 / −0.3 / −4.9% |
-| grid-z48-i48000 | 21982 → 22174 ms | +0.9% | −1.7 / +2.4 / +3.1% |
-| grid-z28-i50000 | 4812 → 4595 ms | −4.5% | −2.2 / +7.3 / +4.9% |
-| grid-z259-i1600 | 1627 → 1602 ms | −1.6% | +1.5 / +9.5 / −17.3% |
-| grid-z48-i800 | 1097 → 1047 ms | −4.6% | −17.5 / −3.9 / +19.7% |
-| grid-z85-i200 | 762 → 731 ms | −4.0% | −6.9 / −20.4 / −44.3% |
+| case            | base → exp       | change | cold v1 / v2 / v3      |
+| --------------- | ---------------- | ------ | ---------------------- |
+| grid-z36-i51200 | 562 → 607 ms     | +8.0%  | +3.4 / −0.5 / −51.8%   |
+| grid-z45-i6400  | 552 → 547 ms     | −0.9%  | −6.4 / +15.7 / +11.8%  |
+| grid-z20-i1600  | 371 → 411 ms     | +10.8% | +19.7 / +16.1 / +20.4% |
+| grid-z48-i20000 | 2539 → 2450 ms   | −3.5%  | −2.8 / +1.1 / −6.2%    |
+| grid-z47-i50000 | 64666 → 64157 ms | −0.8%  | −1.8 / −0.3 / −4.9%    |
+| grid-z48-i48000 | 21982 → 22174 ms | +0.9%  | −1.7 / +2.4 / +3.1%    |
+| grid-z28-i50000 | 4812 → 4595 ms   | −4.5%  | −2.2 / +7.3 / +4.9%    |
+| grid-z259-i1600 | 1627 → 1602 ms   | −1.6%  | +1.5 / +9.5 / −17.3%   |
+| grid-z48-i800   | 1097 → 1047 ms   | −4.6%  | −17.5 / −3.9 / +19.7%  |
+| grid-z85-i200   | 762 → 731 ms     | −4.0%  | −6.9 / −20.4 / −44.3%  |
 
 Overall geomean exp vs base: v1 +0.6% (A/A +1.3%), v2 +7.1% (A/A −0.1%),
 v3 −3.2% (A/A +1.1%). v2 leaned slow on the light grids (z20 +26%, z45 +25%,
@@ -4576,14 +4675,14 @@ builds each tile's reference with gpuPerturb.js's own helpers (loaded from
 the unmodified source file), and times every orbit in node (min of 2–3,
 machine loaded, so an upper bound). referenceBlock 1 (shipped):
 
-| case | references | full-length | median len | sum ms | sum / 7 workers | longest |
-|---|---|---|---|---|---|---|
-| grid-z36-i51200 | 45 | 5 | 685 | 92–180 | 13–26 ms | 24–39 ms |
-| grid-z45-i6400 | 45 | 0 | 1015 | 12–32 | 2–5 ms | 1–7 ms |
-| grid-z48-i20000 | 45 | 0 | 1322 | 19–22 | 3 ms | 1–2 ms |
-| grid-z47-i50000 | 45 | 8 | 49397 | 747–1306 | 107–187 ms | 30–61 ms |
-| grid-z48-i48000 | 45 | 4 | 14803 | 211–474 | 30–68 ms | 13–45 ms |
-| grid-z48-i800 | 45 | 0 | 278 | 3 | 0 ms | 0.2 ms |
+| case            | references | full-length | median len | sum ms   | sum / 7 workers | longest  |
+| --------------- | ---------- | ----------- | ---------- | -------- | --------------- | -------- |
+| grid-z36-i51200 | 45         | 5           | 685        | 92–180   | 13–26 ms        | 24–39 ms |
+| grid-z45-i6400  | 45         | 0           | 1015       | 12–32    | 2–5 ms          | 1–7 ms   |
+| grid-z48-i20000 | 45         | 0           | 1322       | 19–22    | 3 ms            | 1–2 ms   |
+| grid-z47-i50000 | 45         | 8           | 49397      | 747–1306 | 107–187 ms      | 30–61 ms |
+| grid-z48-i48000 | 45         | 4           | 14803      | 211–474  | 30–68 ms        | 13–45 ms |
+| grid-z48-i800   | 45         | 0           | 278        | 3        | 0 ms            | 0.2 ms   |
 
 (ranges: the quieter and the busier of two runs.) BigInt costs ~2.5–3.3 ms
 per 10k iterations at the lower load, below the 25–55 ms per 50k that
@@ -4604,12 +4703,12 @@ The origin's own tile still keeps the origin, so the test is at `gpu-check
 --far 3` (tiles referenced away from the origin), `--reference auto`, z33–z60
 holdouts of 40:
 
-| seed | origin rule at K = 0 | shipped (1 candidate), K = 3 | 5 candidates, K = 3 |
-|---|---|---|---|
-| 2026-11-25 | 36/40, 63.7% exact | 31/40, 63.8% | 34/40, 62.9% |
-| 2026-11-19 | 35/40, 62.8% | 34/40, 62.8% | 35/40, 62.2% |
-| 2026-11-30 (fresh) | 33/40, 62.4% | 28/40, 62.5% | 29/40, 62.0% |
-| total | 104/120 | 93/120 | 98/120 |
+| seed               | origin rule at K = 0 | shipped (1 candidate), K = 3 | 5 candidates, K = 3 |
+| ------------------ | -------------------- | ---------------------------- | ------------------- |
+| 2026-11-25         | 36/40, 63.7% exact   | 31/40, 63.8%                 | 34/40, 62.9%        |
+| 2026-11-19         | 35/40, 62.8%         | 34/40, 62.8%                 | 35/40, 62.2%        |
+| 2026-11-30 (fresh) | 33/40, 62.4%         | 28/40, 62.5%                 | 29/40, 62.0%        |
+| total              | 104/120              | 93/120                       | 98/120              |
 
 The 1-candidate run reproduces the 2026-11-25 hybrid result exactly
 (31/40, same failing views), so the refactor was output-neutral. Five
@@ -4697,14 +4796,14 @@ on it, the sign counts over |Δ| > 1e-3 (`signPosVisible`/`signNegVisible`,
 (2026-12-10), at K = 0 and K = 3 (`--far`). "Visible" = would pass if the sign
 axis counted only |Δ| > 1e-3, every other axis unchanged:
 
-| seed | K = 0 now → visible | K = 3 now → visible |
-|---|---|---|
-| 2026-11-19 | 35 → 39 | 34 → 39 |
-| 2026-11-25 | 36 → 40 | 31 → 38 |
-| 2026-11-30 | 33 → 38 | 28 → 39 |
-| 2026-12-10 (fresh) | 35 → 40 | 35 → 40 |
-| total of 160 | 139 → 157 | 128 → 156 |
-| z ≥ 46 views only | 72/83 → 83/83 | 60/83 → 82/83 |
+| seed               | K = 0 now → visible | K = 3 now → visible |
+| ------------------ | ------------------- | ------------------- |
+| 2026-11-19         | 35 → 39             | 34 → 39             |
+| 2026-11-25         | 36 → 40             | 31 → 38             |
+| 2026-11-30         | 33 → 38             | 28 → 39             |
+| 2026-12-10 (fresh) | 35 → 40             | 35 → 40             |
+| total of 160       | 139 → 157           | 128 → 156           |
+| z ≥ 46 views only  | 72/83 → 83/83       | 60/83 → 82/83       |
 
 The old-seed numbers reproduce the 2026-11-25/30 runs exactly. What still
 fails is another class: hold-z48-75eb89aa (flip blob 42 > 24, also under the
@@ -4727,6 +4826,7 @@ cannot pass the current sign axis reliably at z46–z48 (it fails ~10–20% of
 views, at random, depending on where the reference falls), and the per-stage
 ablation shows no cheap kernel fix. Removing the offset needs f64-class
 arithmetic in most stages of the step. Options:
+
 - **(a) recommended:** the sign axis counts only deltas above a visible
   floor (1e-3 iteration measured here; an ulp-relative floor is the
   alternative for high-iteration views). Truth tier only, the anchor tier
@@ -4743,13 +4843,13 @@ arithmetic in most stages of the step. Options:
 since). gpu-probe exit 0. Every gpu pass rendered 45/45 tiles on the GPU,
 every wasm pass 0. No A/A pair and one invocation, so it is a measurement:
 
-| case | wasm → gpu (median, n = 3) | change | cold |
-|---|---|---|---|
-| grid-z47-i50000 | 48266 → 3943 ms | −91.8% | 51308 → 4413 ms |
-| grid-z48-i48000 | 16498 → 2367 ms | −85.7% | 17489 → 2421 ms |
-| grid-z48-i20000 | 1776 → 549 ms | −69.1% | 1844 → 546 ms |
-| grid-z48-i800 | 709 → 476 ms | −32.9% | 738 → 507 ms |
-| grid-z45-i6400 | 404 → 450 ms | **+11.2%** | 506 → 511 ms |
+| case            | wasm → gpu (median, n = 3) | change     | cold            |
+| --------------- | -------------------------- | ---------- | --------------- |
+| grid-z47-i50000 | 48266 → 3943 ms            | −91.8%     | 51308 → 4413 ms |
+| grid-z48-i48000 | 16498 → 2367 ms            | −85.7%     | 17489 → 2421 ms |
+| grid-z48-i20000 | 1776 → 549 ms              | −69.1%     | 1844 → 546 ms   |
+| grid-z48-i800   | 709 → 476 ms               | −32.9%     | 738 → 507 ms    |
+| grid-z45-i6400  | 404 → 450 ms               | **+11.2%** | 506 → 511 ms    |
 
 So the per-tile BigInt orbits fit in the e2e time: grid-z47 saves ~44 s a
 load, close to the in-page prototype's 56 → 2.3 s once ~1.6 s of
@@ -4778,6 +4878,7 @@ time without the visitor knowing. Racing the GPU against the CPU, or splitting
 a view between them, was considered and dropped for a fixed cutoff.
 
 **What changed.**
+
 - The main thread decides per tile (`gpuSupport.js` `gpuCovers`): power 2,
   standard coloring, 200 px, budget ≤ 100,000, pixel spacing below 2^-50 and
   down to 2^-65.5 (z46–z60). Before, the G3 window started at 2^-37.5 (z33).
@@ -4794,6 +4895,7 @@ a view between them, was considered and dropped for a fixed cutoff.
 **Job splitting.** One submit per tile could run past the ~2 s driver
 watchdog on a slow GPU. Work is now cut into jobs of at most 2^30 worst-case
 steps, two queued per tile.
+
 - 2^28 made the heaviest tiles 2–3× slower: a job waits for its slowest pixel
   (~26 ms at 100k iterations), leaving the GPU idle.
 - At 2^24 without the queue limit, one worker's whole tile blocked the others
@@ -4806,15 +4908,15 @@ steps, two queued per tile.
 
 **End to end** (run-e2e, medians).
 
-| comparison | case | change |
-|---|---|---|
-| GPU on, vs main-dist:gpu (b3b0f9a), n = 3 | grid-z47-i50000 | 3912 → 4305 ms, +10.0% |
-| | grid-z48-i48000 | 2405 → 2499 ms, +3.9% |
-| | grid-z48-i20000 | 522 → 539 ms, +3.3% |
-| | grid-z48-i800 | 466 → 459 ms, −1.5% |
-| setting off, vs HEAD (6b6bf8e) | grid-z20, n = 24 | −2.1% (A/A copy of HEAD: −3.4%) |
-| | grid-z45, n = 10 | −0.5% |
-| | grid-z48-i800, n = 10 | −0.5% |
+| comparison                                | case                  | change                          |
+| ----------------------------------------- | --------------------- | ------------------------------- |
+| GPU on, vs main-dist:gpu (b3b0f9a), n = 3 | grid-z47-i50000       | 3912 → 4305 ms, +10.0%          |
+|                                           | grid-z48-i48000       | 2405 → 2499 ms, +3.9%           |
+|                                           | grid-z48-i20000       | 522 → 539 ms, +3.3%             |
+|                                           | grid-z48-i800         | 466 → 459 ms, −1.5%             |
+| setting off, vs HEAD (6b6bf8e)            | grid-z20, n = 24      | −2.1% (A/A copy of HEAD: −3.4%) |
+|                                           | grid-z45, n = 10      | −0.5%                           |
+|                                           | grid-z48-i800, n = 10 | −0.5%                           |
 
 - The +10% is the price of splitting; wasm took 48.3 s on that case on
   2026-12-10. It is not re-measured here.
@@ -4827,6 +4929,7 @@ steps, two queued per tile.
 2026-11-19 35/40, seed 2026-11-25 33/40. The JSON is byte-identical before and
 after this change, so splitting does not alter output. **The gate still
 fails**; the 12 failures are:
+
 - 11 fail only the sign axis and pass when it counts just |Δ| > 1e-3, the
   sub-visible offsets of 2026-12-10;
 - hold-z47-611e8c7c also trips KS: a flat tile where every pixel is one f32
@@ -4878,12 +4981,12 @@ recolored with the site's `recolor_tile`, palette window fitted to the tile
 (largest channel change, 0–255; all 23 palettes on a quarter of the tiles, two
 on the rest):
 
-| coloring | 1e-3 | 1e-4 |
-|---|---|---|
-| default | 5 | 1 |
-| 10 color cycles | 41 | 5 |
-| 100 color cycles | 238 | 44 |
-| histogram 100% | 255 | 76 |
+| coloring         | 1e-3 | 1e-4 |
+| ---------------- | ---- | ---- |
+| default          | 5    | 1    |
+| 10 color cycles  | 41   | 5    |
+| 100 color cycles | 238  | 44   |
+| histogram 100%   | 255  | 76   |
 
 The extreme settings stretch nearly flat tiles, so no useful floor is invisible
 under all of them. That table moves every pixel by the whole floor. The
@@ -4893,13 +4996,13 @@ cycles.
 
 **Results at 1e-4** (z46–z60, 40 views a seed, gpu-check):
 
-| seed | `--far 0` | `--far 3` |
-|---|---|---|
-| 2026-11-19 | 40 | 39 |
-| 2026-11-25 | 39 | 40 |
-| 2026-11-30 | 40 | 40 |
-| 2026-12-10 | 40 | 40 |
-| 2026-12-29 (fresh) | 40 | 40 |
+| seed               | `--far 0` | `--far 3` |
+| ------------------ | --------- | --------- |
+| 2026-11-19         | 40        | 39        |
+| 2026-11-25         | 39        | 40        |
+| 2026-11-30         | 40        | 40        |
+| 2026-12-10         | 40        | 40        |
+| 2026-12-29 (fresh) | 40        | 40        |
 
 - Raw, the `--far 0` column was 166/200. Fixed corpus at z46–z60: 13/13.
 - The wasm f64 anchor passes 41/200 at the same floor (28/200 raw).
@@ -4927,6 +5030,7 @@ with no error. Measured on whole views, seven workers: grid-z47-i50000 3 of 14
 loads (8, 26 and 78 black blocks), grid-z48-i48000 0 of 11, grid-z48-i20000 0
 of 6. The setting is off by default, and grid-z47 is among the heaviest views in
 the corpus.
+
 - **Cause.** macOS aborts a GPU job that keeps the screen waiting. Chrome does
   not tell the page: that job's writes and uploads are lost and later jobs run
   as if nothing happened. The tile then showed whatever the buffer held.
@@ -4940,6 +5044,7 @@ The second wave also checks that this tile's uploads arrived. After readback
 one word with another tile's number, or none, throws "GPU job lost": the
 worker drops its GPU buffers and the CPU redraws that tile. The setting stays
 as it was.
+
 - With the first, classify, a middle or the last job dropped, or any one
   upload lost, the old kernel returned wrong tiles without an error (22,111 to
   37,635 of 40,000 pixels wrong) and the new one threw in every case where
@@ -4952,17 +5057,17 @@ as it was.
 **Job size: 2^30 → 2^28 steps.** Loads with a lost tile / loads (tiles lost),
 median ms, seven workers, two jobs queued per tile:
 
-| view | 2^30 | 2^29 | 2^28 | 2^27 | 2^26 |
-|---|---|---|---|---|---|
-| hold-z26-6af01b00 | 6/6 (88) 4131 | 2/6 (3) 4761 | 0/6 4866 | 0/6 4934 | 0/2 6498 |
-| grid-z28-i50000 | 2/6 (2) 4542 | 0/6 4719 | 0/6 5035 | 0/6 6465 | 0/2 10770 |
-| grid-z47-i50000 | 3/6 (3) 7191 | 0/6 4701 | 0/6 5032 | 0/6 6346 | 0/2 11033 |
-| cusp-z50-i100000 | 1/6 (1) 2419 | 0/6 2523 | 0/6 3039 | 0/6 4755 | 0/2 9317 |
-| z28 at i100000 | 1/6 (1) 6931 | 0/6 7839 | 0/6 10981 | – | – |
-| z47 at i100000 | 0/6 6402 | 0/6 7447 | 0/6 10594 | 0/6 19081 | – |
-| grid-z48-i48000 | 0/6 2537 | 0/6 2583 | 0/6 3212 | – | – |
-| grid-z36-i51200 | 0/6 763 | 0/6 858 | 0/6 1028 | – | 0/2 1849 |
-| hold-z20-cc05568d | 0/6 1535 | 0/6 1577 | 0/6 1955 | 0/6 2667 | – |
+| view              | 2^30          | 2^29         | 2^28      | 2^27      | 2^26      |
+| ----------------- | ------------- | ------------ | --------- | --------- | --------- |
+| hold-z26-6af01b00 | 6/6 (88) 4131 | 2/6 (3) 4761 | 0/6 4866  | 0/6 4934  | 0/2 6498  |
+| grid-z28-i50000   | 2/6 (2) 4542  | 0/6 4719     | 0/6 5035  | 0/6 6465  | 0/2 10770 |
+| grid-z47-i50000   | 3/6 (3) 7191  | 0/6 4701     | 0/6 5032  | 0/6 6346  | 0/2 11033 |
+| cusp-z50-i100000  | 1/6 (1) 2419  | 0/6 2523     | 0/6 3039  | 0/6 4755  | 0/2 9317  |
+| z28 at i100000    | 1/6 (1) 6931  | 0/6 7839     | 0/6 10981 | –         | –         |
+| z47 at i100000    | 0/6 6402      | 0/6 7447     | 0/6 10594 | 0/6 19081 | –         |
+| grid-z48-i48000   | 0/6 2537      | 0/6 2583     | 0/6 3212  | –         | –         |
+| grid-z36-i51200   | 0/6 763       | 0/6 858      | 0/6 1028  | –         | 0/2 1849  |
+| hold-z20-cc05568d | 0/6 1535      | 0/6 1577     | 0/6 1955  | 0/6 2667  | –         |
 
 - Queueing one job per tile instead of two did not help: at 2^29 it still lost
   24 tiles over 15 of 30 loads of the z26 view, where 2^28 with two lost none
@@ -4971,6 +5076,7 @@ median ms, seven workers, two jobs queued per tile:
   nothing measurable at z26, z28 or the cusp.
 
 **Kernel accuracy, found while testing outside z46–z60.**
+
 - f32 flushes numbers below 2^-126 to zero, which wiped out small deltas:
   from z126 up to 98–100% of a tile was noticeably wrong. Deltas are now
   scaled by 2^100 (worst tile under 8%).
@@ -4985,16 +5091,16 @@ median ms, seven workers, two jobs queued per tile:
 `--far 3`), judged as the gate does; "noticeable" is the share of pixels whose default
 color differs from the reference by ΔE > 2.3, median / 90th percentile / worst:
 
-| band | GPU passes | CPU passes | GPU noticeable % | CPU noticeable % |
-|---|---|---|---|---|
-| z0–2 | 60 | 60 | 0.05 / 0.20 / 0.33 | 0 / 0 / 0.01 |
-| z3–8 | 60 | 60 | 0.13 / 0.43 / 1.03 | 0 / 0.01 / 0.06 |
-| z9–14 | 60 | 60 | 0.31 / 8.3 / 14.9 | 0 / 0.7 / 2.7 |
-| z15–20 | 60 | 60 | 2.1 / 17.4 / 41.9 | 0.06 / 4.3 / 16.3 |
-| z21–26 | 59 | 60 | 0.14 / 18.8 / 64.2 | 0.01 / 6.7 / 46.4 |
-| z27–32 | 59 | 58 | 0.04 / 8.3 / 34.0 | 0.01 / 5.4 / 24.0 |
-| z33–39 | 59 | 48 | 0 / 6.8 / 29.6 | 0.01 / 5.1 / 29.4 |
-| z40–45 | 58 | 22 | 0.06 / 5.5 / 16.9 | 2.8 / 20.1 / 52.6 |
+| band   | GPU passes | CPU passes | GPU noticeable %   | CPU noticeable %  |
+| ------ | ---------- | ---------- | ------------------ | ----------------- |
+| z0–2   | 60         | 60         | 0.05 / 0.20 / 0.33 | 0 / 0 / 0.01      |
+| z3–8   | 60         | 60         | 0.13 / 0.43 / 1.03 | 0 / 0.01 / 0.06   |
+| z9–14  | 60         | 60         | 0.31 / 8.3 / 14.9  | 0 / 0.7 / 2.7     |
+| z15–20 | 60         | 60         | 2.1 / 17.4 / 41.9  | 0.06 / 4.3 / 16.3 |
+| z21–26 | 59         | 60         | 0.14 / 18.8 / 64.2 | 0.01 / 6.7 / 46.4 |
+| z27–32 | 59         | 58         | 0.04 / 8.3 / 34.0  | 0.01 / 5.4 / 24.0 |
+| z33–39 | 59         | 48         | 0 / 6.8 / 29.6     | 0.01 / 5.1 / 29.4 |
+| z40–45 | 58         | 22         | 0.06 / 5.5 / 16.9  | 2.8 / 20.1 / 52.6 |
 
 - GPU failures, all five at `--far 3`: hold-z26-6af01b00 (flip blob 33, block
   interior 16.4%), hold-z32-af42fbd7 (KS 0.0287), hold-z34-d5b8120a (drift
@@ -5010,6 +5116,7 @@ color differs from the reference by ΔE > 2.3, median / 90th percentile / worst:
 **Whole views, default colors, GPU against CPU** (35 views, z0–z45, 1600×900).
 The differences are speckle in chaotic areas, where neither lane is right to
 the pixel, and these, left as they are:
+
 - z45-43b97d4f is tinted (ΔE 3.2 in calm areas) because the CPU is off: its
   palette runs to 2924, the GPU's to 2829, truth to 2831;
 - small palette shifts at z43-68e6cae2 (CPU 1225, GPU 1271, truth 1240) and
@@ -5024,6 +5131,7 @@ with `to_binary()`, which keeps only as many bits as the typed digits imply
 and cuts off the rest: 56 bits for that `im`, which predicts 426.6 px. Adding
 zeros to the coordinates fixes it: pixels off truth go from 100% to 0.40% at
 z60, and at z48 from 99.9% to 0.19%, a pass, where the GPU still has 27%.
+
 - This is most of the open "wasm pf64 is off the truth" item (2026-11-17,
   2026-11-18). The holdout views have 15–18 digits: on 43 of them the CPU
   passes 10 as written and 40 with zeros added, the last three all at z46.
@@ -5097,3 +5205,68 @@ function.
 - Two new tests fail on the old code: parsed values against exact integer
   arithmetic for 1–80 digits, and a short view against its zero-padded twin.
   cargo test 105 passed, verify-e2e 8/8, lint 0 errors.
+
+## 2026-12-31 — SHIPPED: zoom animations render nested rings instead of keyframes, in about half the time (issue #59)
+
+Each frame is now made from frame-shaped rings (three per doubling of the zoom)
+plus a "center" layer rendered once per doubling
+(`client/js/frameLayers.ts`). Every pixel comes from exactly one layer, so the
+cross-fade is gone. Averaging now returns finished RGBA bytes from wasm.
+
+**Simpler than the issue.** It planned thinned-out samples, workers pinned to
+slices, deepest-first rendering and encoding in reversed groups, because a
+frame's middle would come from every deeper ring. The center layers remove that
+need for about 1/8 more samples, and no more frames are unfinished at once than
+before.
+
+**Samples:** 43% of before at 1280x720, z18, 8 s; 41% at z45, 30 s; 84% at
+z100, 8 s. Shorter deep zooms still render every frame on its own.
+
+**Time** (M1 Pro, puppeteer Chrome, other load on the machine, one or two runs
+each):
+
+| Video                                       | Before    | After  |
+| ------------------------------------------- | --------- | ------ |
+| z18, 1280x720, 8 s (default size)           | 11.2 s    | 6.4 s  |
+| z18, 1920x1080, 2 s                         | 13.5 s    | 8.6 s  |
+| z20, 1600 iterations, 1280x720, 4 s         | 9.1 s     | 4.9 s  |
+| z45, 1280x720, 8 s                          | over 60 s | 40.4 s |
+| z50, 60,000 iterations, 640x360, 4 s        | 37.5 s    | 37.4 s |
+| z45, 1280x720, 1 s (every frame on its own) | 9.8 s     | 10.0 s |
+
+Deep views gain less: their time goes into the deepest view, which is sampled as
+finely as before.
+
+**Flicker** (new `src/animation-check.mjs`: mean change between frames of the
+difference from an oversampled reference, in levels of 255):
+
+| Case                                                  | Before | Rings |
+| ----------------------------------------------------- | ------ | ----- |
+| Raw frames, z18, 480x272                              | 1.36   | 2.02  |
+| Finished H.264 video, z18, 1280x720                   | 4.88   | 4.99  |
+| Finished H.264 video, z7.5, 1280x720                  | 1.79   | 1.82  |
+| Finished H.264 video, distance estimate, z9, 1280x720 | 2.39   | 2.44  |
+
+The standard-coloring rows were measured before the change in the second point below,
+which only adds samples.
+
+- **The old surplus samples were not wasted in the raw frames.** Flicker falls
+  with sample count whatever the layout, and matching the old raw figure takes
+  about 2.9 samples per axis, or 85% of the old samples. Compression hides
+  nearly all of that, so the density stays at the 2 per axis "Standard"
+  promised. At 2.5 the finished video scores 4.92.
+- **The deepest view gets 4 samples per axis**, as before. With 2, the frame a
+  zoom in ends on was visibly noisier with distance estimate (worst raw flicker
+  15.7 against 6.3; now 6.9). It costs 9% more samples.
+
+**Tried:** two rings per doubling (same time, more samples); centers a third of
+the frame (fewer samples, but more unfinished frames in memory); unchecked table
+lookups and four running sums while averaging (no change).
+
+**Checked:** every pixel covered exactly once, for 10 sizes and depths in both
+directions; standard, adaptive, distance estimate, atom domain, cubic and z45
+videos against the old build (mean signed difference at most 0.23 levels); both
+directions, cancelling, a failing encoder and the recorder fallback. Not tested:
+Safari, Firefox, phones.
+
+The Quality setting is removed; videos are always what was "Standard".

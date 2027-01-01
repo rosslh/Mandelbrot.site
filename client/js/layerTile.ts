@@ -1,4 +1,4 @@
-// Turns a rendered keyframe tile into its pieces of the video's frames: colors
+// Turns a rendered layer tile into its pieces of the video's frames: colors
 // the samples with each frame's own coloring, then averages them down to
 // output pixels. Runs in the render worker, right after the tile is rendered,
 // so the samples never leave it.
@@ -6,8 +6,7 @@
 // Averaging colors, rather than escape values, is what removes the sparkle:
 // the average of two distant escape values is a color neither sample has.
 
-import { keyframeWeight } from "./keyframes";
-import type { FramePiece, KeyframeTile } from "./keyframes";
+import type { FramePiece, LayerTile } from "./frameLayers";
 import type { ColoringOptions, FrameColoring } from "./protocol";
 import { steadyFrameColoring } from "./steadyColors";
 
@@ -19,14 +18,15 @@ type Recolor = (values: Float32Array, coloring: ColoringOptions) => Uint8Array;
 type IndexedSamples = {
   /** The value each entry stands for. */
   entry_values(): Float32Array;
-  /** The average color of each output pixel, given each axis's filter. */
+  /** The average color of each output pixel as RGBA bytes, given each axis's
+   * filter. */
   average(
     table: Float32Array,
     acrossStarts: Uint32Array,
     acrossWeights: Float32Array,
     downStarts: Uint32Array,
     downWeights: Float32Array,
-  ): Float32Array;
+  ): Uint8Array;
   free(): void;
 };
 
@@ -46,40 +46,19 @@ const TABLE_SIZE = 4096;
 const MAX_TABLE_SIZE = 32768;
 
 // sRGB bytes to linear light, where averaging matches how the eye would blend
-// the samples, and back.
+// the samples.
 const TO_LINEAR = Float32Array.from({ length: 256 }, (_, byte) => {
   const encoded = byte / 255;
   return encoded <= 0.04045
     ? encoded / 12.92
     : ((encoded + 0.055) / 1.055) ** 2.4;
 });
-const FROM_LINEAR_STEPS = 16384;
-const FROM_LINEAR = Float32Array.from(
-  { length: FROM_LINEAR_STEPS + 1 },
-  (_, step) => {
-    const linear = step / FROM_LINEAR_STEPS;
-    return (
-      255 *
-      (linear <= 0.0031308
-        ? linear * 12.92
-        : 1.055 * linear ** (1 / 2.4) - 0.055)
-    );
-  },
-);
-
-const BYTE_FROM_LINEAR = Uint8ClampedArray.from(FROM_LINEAR);
-
-/** The index of a linear-light value in the tables above. */
-function linearStep(linear: number): number {
-  return Math.trunc(Math.min(1, linear) * FROM_LINEAR_STEPS + 0.5);
-}
-
 /** The linear-light color of every table entry in a frame, as four floats: the
  * averager reads colors four channels at a time. */
 function colorTable(
   entryValues: Float32Array,
   frame: FrameColoring,
-  scale: number,
+  distanceScale: number,
   recolor: Recolor,
 ): Float32Array {
   let values = entryValues;
@@ -94,11 +73,11 @@ function colorTable(
     ));
   } else if (coloring.distanceEstimate) {
     // The brightness is tanh(distance in displayed pixels), measured at the
-    // keyframe's zoom. Remeasure it at the frame's, so the boundary keeps its
-    // weight on screen.
+    // zoom of the widest frame. Remeasure it at this frame's, so the boundary
+    // keeps its weight on screen.
     values = entryValues.map((value) =>
       Number.isFinite(value)
-        ? Math.tanh(Math.atanh(Math.min(1, value)) * scale)
+        ? Math.tanh(Math.atanh(Math.min(1, value)) * distanceScale)
         : value,
     );
   }
@@ -147,100 +126,52 @@ function axisFilter(
   return { starts, weights };
 }
 
-/** Averages the samples under one piece, writing RGB bytes to `output`. The
- * bytes are scaled by the keyframe's weight, so the pieces covering a pixel
- * add up to its color. */
+/** Averages the samples under one piece into RGBA bytes. */
 function averagePiece(
   piece: FramePiece,
-  tile: KeyframeTile,
+  tile: LayerTile,
   samples: IndexedSamples,
   table: Float32Array,
   frameWidth: number,
   frameHeight: number,
-  output: Uint8ClampedArray,
-) {
-  const { x, y, width, height, role, scale } = piece;
-  const samplesPerPixel = tile.density / scale;
+): Uint8Array {
+  const { x, y, width, height, density } = piece;
   const across = axisFilter(
     x,
     width,
     frameWidth,
-    samplesPerPixel,
+    density,
     tile.left,
     tile.columns,
   );
-  const down = axisFilter(
-    y,
-    height,
-    frameHeight,
-    samplesPerPixel,
-    tile.top,
-    tile.rows,
-  );
-
-  const linear = samples.average(
+  const down = axisFilter(y, height, frameHeight, density, tile.top, tile.rows);
+  return samples.average(
     table,
     across.starts,
     across.weights,
     down.starts,
     down.weights,
   );
-
-  // Distances from the frame's center, where 1 is the frame's edge.
-  const distances = (start: number, count: number, size: number) =>
-    Float64Array.from(
-      { length: count },
-      (_, i) => (2 * Math.abs(start + i + 0.5 - size / 2)) / size,
-    );
-  const distancesX = distances(x, width, frameWidth);
-  const distancesY = distances(y, height, frameHeight);
-
-  // Most pieces lie clear of the cross-fade, where the weight is 1 throughout.
-  // It only rises or only falls with distance, so its extremes tell.
-  const nearest = Math.max(Math.min(...distancesX), Math.min(...distancesY));
-  const farthest = Math.max(Math.max(...distancesX), Math.max(...distancesY));
-  if (
-    keyframeWeight(role, scale, nearest) === 1 &&
-    keyframeWeight(role, scale, farthest) === 1
-  ) {
-    for (let pixel = 0; pixel < width * height; pixel++) {
-      output[pixel * 3] = BYTE_FROM_LINEAR[linearStep(linear[pixel * 4])];
-      output[pixel * 3 + 1] =
-        BYTE_FROM_LINEAR[linearStep(linear[pixel * 4 + 1])];
-      output[pixel * 3 + 2] =
-        BYTE_FROM_LINEAR[linearStep(linear[pixel * 4 + 2])];
-    }
-    return;
-  }
-
-  let pixel = 0;
-  for (let j = 0; j < height; j++) {
-    for (let i = 0; i < width; i++) {
-      const weight = keyframeWeight(
-        role,
-        scale,
-        Math.max(distancesX[i], distancesY[j]),
-      );
-      for (let channel = 0; channel < 3; channel++) {
-        output[pixel * 3 + channel] =
-          weight * FROM_LINEAR[linearStep(linear[pixel * 4 + channel])];
-      }
-      pixel++;
-    }
-  }
 }
 
-/** The RGB bytes of every piece of a tile, in order. `colorings` holds each
+/** How finely the widest frame that uses a tile samples it, per axis. Distance
+ * estimates are measured at that frame's zoom: they saturate, so they can be
+ * remeasured for a deeper frame but not for a wider one. */
+export function widestDensity(tile: LayerTile): number {
+  return Math.max(...tile.pieces.map(({ density }) => density));
+}
+
+/** The RGBA bytes of every piece of a tile, in order. `colorings` holds each
  * piece's coloring. */
-export function composeKeyframeTile(
+export function composeLayerTile(
   values: Float32Array,
-  tile: KeyframeTile,
+  tile: LayerTile,
   colorings: FrameColoring[],
   frameWidth: number,
   frameHeight: number,
   recolor: Recolor,
   indexSamples: IndexSamples,
-): Uint8ClampedArray[] {
+): Uint8Array[] {
   const { coloring } = colorings[0];
   const isNormalized = coloring.distanceEstimate || coloring.atomDomain;
   const size = Math.min(
@@ -250,31 +181,29 @@ export function composeKeyframeTile(
   const samples = indexSamples(values, tile.columns, isNormalized, size);
   try {
     const entryValues = samples.entry_values();
+    const widest = widestDensity(tile);
     // Frames that share a coloring share its table, unless the colors depend on
-    // the frame's scale too (see colorTable).
+    // the frame's zoom too (see colorTable).
     const tables = new Map<FrameColoring, Float32Array>();
-    const tableFor = (frame: FrameColoring, scale: number) => {
+    const tableFor = (frame: FrameColoring, density: number) => {
       let table = tables.get(frame);
       if (!table || coloring.distanceEstimate) {
-        table = colorTable(entryValues, frame, scale, recolor);
+        table = colorTable(entryValues, frame, widest / density, recolor);
         tables.set(frame, table);
       }
       return table;
     };
 
-    return tile.pieces.map((piece, index) => {
-      const output = new Uint8ClampedArray(piece.width * piece.height * 3);
+    return tile.pieces.map((piece, index) =>
       averagePiece(
         piece,
         tile,
         samples,
-        tableFor(colorings[index], piece.scale),
+        tableFor(colorings[index], piece.density),
         frameWidth,
         frameHeight,
-        output,
-      );
-      return output;
-    });
+      ),
+    );
   } finally {
     // Not garbage collected.
     samples.free();

@@ -1,5 +1,5 @@
 import { expose } from "threads/worker";
-import { composeKeyframeTile } from "./keyframeTile";
+import { composeLayerTile } from "./layerTile";
 import initOxipngST, {
   optimise as optimiseST,
 } from "../node_modules/@jsquash/oxipng/codec/pkg/squoosh_oxipng.js";
@@ -236,10 +236,10 @@ const supportsRelaxedSimd = WebAssembly.validate(
       return result;
     };
 
-    // One tile of a zoom animation's keyframe, returned as the parts of the
+    // One tile of a zoom animation's layers, returned as the parts of the
     // video's frames it covers. The samples stay here: there are many more of
     // them than output pixels.
-    const getKeyframeTile = ({
+    const getLayerTile = ({
       render,
       tile,
       colorings,
@@ -249,7 +249,7 @@ const supportsRelaxedSimd = WebAssembly.validate(
       const rendered = computeTile(render);
       const values = rendered.values;
       rendered.free();
-      return composeKeyframeTile(
+      return composeLayerTile(
         values,
         tile,
         colorings,
@@ -297,8 +297,8 @@ const supportsRelaxedSimd = WebAssembly.validate(
           return request.gpu
             ? await getGpuTile(request.payload, request.gpu)
             : getWasmTile(request.payload);
-        case "keyframeTile":
-          return getKeyframeTile(request.payload);
+        case "layerTile":
+          return getLayerTile(request.payload);
         case "julia":
           return getJulia(request.payload);
         case "distanceEstimate":
