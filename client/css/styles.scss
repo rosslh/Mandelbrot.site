@@ -37,6 +37,12 @@ html.fractal-root {
   }
 }
 
+// Tiles below native resolution, with smooth upscaling off
+// (MandelbrotMap.applyUpscalingStyle).
+.hard-pixels .leaflet-tile {
+  image-rendering: pixelated;
+}
+
 // A snapshot of the tiles held over the map while a sub-pixel re-anchor
 // re-renders them (MandelbrotMap.holdCurrentFrame): above Leaflet's map
 // pane (z-index 400), below its controls (800+).

@@ -39,6 +39,10 @@ export type MandelbrotConfig = {
   // browser for anti-aliasing). See supersamplingFactor for how the values
   // resolve.
   supersampling: string;
+  // Whether tiles rendered below native resolution are blended when the
+  // browser scales them up, rather than shown as blocks of solid color. It
+  // has no effect at native and above (see isUpscaled).
+  smoothUpscaling: boolean;
   // Who draws the tiles: "cpu", "gpu" (every tile it can draw) or "auto" (the
   // GPU only where it is much faster, at deep zooms). See
   // MandelbrotMap.drawsOnGpu. A preference, not a status: zooming never
@@ -111,6 +115,7 @@ export const defaultConfig: MandelbrotConfig = {
   colorSpace: 2,
   reverseColors: false,
   supersampling: "layout",
+  smoothUpscaling: false,
   renderer: "auto",
   showTierOverlay: false,
   smoothColoring: true,
@@ -198,6 +203,15 @@ export function supersamplingFactorForSetting(setting: string): number {
   return native * Math.max(1, Math.min(multiple, maxMultiple));
 }
 
+/** Whether a supersampling setting value renders below the display's native
+ * resolution, leaving the browser to scale the tiles up. */
+export function isUpscaled(setting: string): boolean {
+  return (
+    supersamplingFactorForSetting(setting) <
+    supersamplingFactorForSetting("native")
+  );
+}
+
 /** The tile-resolution multiplier for the config's supersampling setting. */
 export function supersamplingFactor(config: MandelbrotConfig): number {
   return supersamplingFactorForSetting(config.supersampling);
@@ -226,7 +240,7 @@ type BaseSpec = {
   // stylesheet and <label for> wiring rely on.
   key: keyof MandelbrotConfig;
   // Query parameter in share URLs; settings without one (supersampling,
-  // renderer) are device-specific and deliberately not shared.
+  // smoothUpscaling, renderer) are device-specific and deliberately not shared.
   urlParam?: string;
   effect: SettingEffect;
 };
@@ -349,6 +363,8 @@ export const settingsSchema: SettingSpec[] = [
     effect: "rerender",
   },
   { key: "supersampling", control: "select", effect: "rerender" },
+  // Effect "none": a style on the map, applied by MandelbrotMap.
+  { key: "smoothUpscaling", control: "checkbox", effect: "none" },
   // Effect "none": the wiring re-renders only if the change moves the view
   // between the CPU and the GPU (applyRendererChange).
   { key: "renderer", control: "select", effect: "none" },

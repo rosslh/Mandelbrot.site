@@ -1,5 +1,5 @@
 import * as L from "leaflet";
-import { signal } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
 import throttle from "lodash/throttle";
 import { Pool } from "threads";
 import MandelbrotLayer from "./MandelbrotLayer";
@@ -14,9 +14,11 @@ import {
   coloringOptions,
   homeView,
   isFixedPaletteMethod,
+  isUpscaled,
   MandelbrotConfig,
 } from "./config";
 import { ConfigStore } from "./state/configStore";
+import { displayDensity } from "./state/displayDensity";
 import {
   CalculateRequest,
   RecolorResponse,
@@ -204,6 +206,7 @@ class MandelbrotMap extends L.Map {
     await this.createPool();
     this.regionRenderer = new RegionRenderer(this);
     this.mandelbrotLayer = new MandelbrotLayer().addTo(this);
+    this.applyUpscalingStyle();
     this.addLoadingSpinnerControl();
     this.imageSaver = new ImageSaver(this);
     this.zoomAnimator = new ZoomAnimator(this);
@@ -220,6 +223,21 @@ class MandelbrotMap extends L.Map {
     // The initial setView fired before the listeners above existed, so
     // publish the starting view into the settings signals once.
     this.publishViewState();
+  }
+
+  /** Keeps the map's "hard-pixels" class, which stops the browser blending
+   * the tiles it scales up, in step with the settings and the display. At
+   * native and above it stays off: unblended downscaling would throw away
+   * the extra samples that anti-alias the picture. */
+  private applyUpscalingStyle() {
+    const { smoothUpscaling, supersampling } = this.store.signals;
+    effect(() => {
+      void displayDensity().value;
+      this.getContainer().classList.toggle(
+        "hard-pixels",
+        !smoothUpscaling.value && isUpscaled(supersampling.value),
+      );
+    });
   }
 
   /** Adds the spinner to the same corner as the zoom control (after it, so
@@ -915,6 +933,8 @@ class MandelbrotMap extends L.Map {
       change();
       return;
     }
+    context.imageSmoothingEnabled =
+      !container.classList.contains("hard-pixels");
     // Tile containers are in zoom order, so any lingering lower-zoom tiles
     // are drawn first and the current zoom's tiles end up on top.
     for (const tile of this.mandelbrotLayer

@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 import {
   CheckboxSpec,
   NumberSpec,
+  isUpscaled,
   SelectSpec,
   supersamplingFactorForSetting,
 } from "../../config";
@@ -12,6 +13,7 @@ import {
   resetSpec,
   settingSpec,
 } from "../../state/settingsController";
+import { displayDensity } from "../../state/displayDensity";
 import { isGpuAvailable } from "../../state/gpuPreference";
 import { tierLegendEntries } from "../../tierOverlay";
 import { useApp } from "../AppContext";
@@ -85,32 +87,7 @@ function resolutionGroups(selected: string): ResolutionGroup[] {
 function ResolutionSelect(): JSX.Element {
   const { map } = useApp();
   const spec = settingSpec<SelectSpec>("supersampling");
-  const [, setDprVersion] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    const watchDprChange = () => {
-      const query = window.matchMedia(
-        `(resolution: ${window.devicePixelRatio || 1}dppx)`,
-      );
-      query.addEventListener(
-        "change",
-        () => {
-          if (cancelled) {
-            return;
-          }
-          setDprVersion((version) => version + 1);
-          watchDprChange();
-        },
-        { once: true },
-      );
-    };
-    watchDprChange();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
+  void displayDensity().value;
   const selected = String(map.store.signals.supersampling.value);
 
   return (
@@ -133,6 +110,29 @@ function ResolutionSelect(): JSX.Element {
         </optgroup>
       ))}
     </select>
+  );
+}
+
+/** The smooth upscaling checkbox, shown only when the chosen resolution is
+ * below native, since otherwise nothing is scaled up. */
+function UpscalingSetting(): JSX.Element | null {
+  const { map } = useApp();
+  void displayDensity().value;
+
+  if (!isUpscaled(map.store.signals.supersampling.value)) {
+    return null;
+  }
+
+  return (
+    <div class="checkbox-wrapper">
+      <SettingCheckbox spec={settingSpec<CheckboxSpec>("smoothUpscaling")} />
+      <HelpLabel
+        for="smoothUpscaling"
+        help="Blend between pixels when the image is rendered below native resolution. When off, each pixel is a solid block."
+      >
+        Smooth upscaling
+      </HelpLabel>
+    </div>
   );
 }
 
@@ -247,12 +247,13 @@ export function RenderSettingsPanel(): JSX.Element {
       <div class="input-wrapper">
         <HelpLabel
           for="supersampling"
-          help="Tile render resolution, as a multiple of the tile's on-screen size. 1× renders at exactly that size; lower options render faster but look blurrier; the option marked native matches the display pixel-for-pixel; supersampled options render beyond native resolution and downscale, anti-aliasing the image at a cost that grows with the square of the factor."
+          help="Tile render resolution, as a multiple of the tile's on-screen size. 1× renders at exactly that size; lower options render faster but show less detail; the option marked native matches the display pixel-for-pixel; supersampled options render beyond native resolution and downscale, anti-aliasing the image at a cost that grows with the square of the factor."
         >
           Resolution
         </HelpLabel>
         <ResolutionSelect />
       </div>
+      <UpscalingSetting />
       <RendererSetting />
       {showTierOverlayControl && (
         <div class="checkbox-wrapper">

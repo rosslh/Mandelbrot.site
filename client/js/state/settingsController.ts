@@ -283,6 +283,7 @@ export const RESET_SPECS: ResetSpec[] = [
       "maxIterations",
       "power",
       "supersampling",
+      "smoothUpscaling",
       "renderer",
       "showTierOverlay",
     ],
