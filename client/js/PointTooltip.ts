@@ -1,4 +1,5 @@
 import * as L from "leaflet";
+import clamp from "lodash/clamp";
 import throttle from "lodash/throttle";
 import type MandelbrotMap from "./MandelbrotMap";
 import { copyText, lastInputWasTouch } from "./device";
@@ -32,6 +33,9 @@ const TAIL_CHARS = 15;
 
 // Gap between the cursor and the tooltip's nearest edge.
 const CURSOR_GAP_PX = 12;
+
+// Gap between the tooltip and a panel it would otherwise run beneath.
+const EDGE_GAP_PX = 8;
 
 // Octicon copy-16 (https://icon-sets.iconify.design/octicon/), matching the
 // copy button in the pinned-locations sidebar.
@@ -112,6 +116,12 @@ function formatDistance(value: number): string {
  * then also offers what the alt-click shortcuts do. */
 class PointTooltip {
   private map: MandelbrotMap;
+  // Spans the part of the map clear of notches and the screen's edges; the
+  // tooltip is placed within it.
+  private bounds: HTMLDivElement;
+  // The inspected point, kept so that the tooltip can be placed again when
+  // its content changes size.
+  private anchor: L.Point | null = null;
   private element: HTMLDivElement;
   private reElement: HTMLDivElement;
   private imElement: HTMLDivElement;
@@ -193,7 +203,17 @@ class PointTooltip {
       this.periodElement,
       this.touchActions,
     );
-    map.getContainer().appendChild(this.element);
+    this.bounds = document.createElement("div");
+    this.bounds.className = "point-tooltip-bounds";
+    this.bounds.append(this.element);
+    map.getContainer().appendChild(this.bounds);
+
+    // Results arrive after the tooltip is placed, and can make it grow.
+    new ResizeObserver(() => {
+      if (this.anchor && !this.element.hidden) {
+        this.positionAt(this.anchor);
+      }
+    }).observe(this.element);
 
     addLongPressListener(map, (containerPoint, latLng) => {
       this.unpin();
@@ -404,23 +424,57 @@ class PointTooltip {
     this.queryId += 1;
   }
 
-  /** Places the tooltip above the cursor, flipping below it near the top
-   * edge and clamping horizontally to the map container. */
-  private positionAt(containerPoint: L.Point) {
-    const containerSize = this.map.getSize();
-    const halfWidth = this.element.offsetWidth / 2;
-    const left = Math.min(
-      Math.max(containerPoint.x, halfWidth + CURSOR_GAP_PX / 2),
-      containerSize.x - halfWidth - CURSOR_GAP_PX / 2,
-    );
-    const fitsAbove =
-      containerPoint.y - this.element.offsetHeight - CURSOR_GAP_PX >= 0;
+  /** The area the tooltip can use, in client pixels: its bounds, less the
+   * side of each panel away from the point. */
+  private availableArea(x: number, y: number) {
+    let { left, top, right, bottom } = this.bounds.getBoundingClientRect();
 
-    this.element.style.left = `${left}px`;
-    this.element.style.top = `${containerPoint.y + (fitsAbove ? -CURSOR_GAP_PX : CURSOR_GAP_PX)}px`;
-    this.element.style.transform = fitsAbove
-      ? "translate(-50%, -100%)"
-      : "translate(-50%, 0)";
+    for (const id of ["inputsWrapper", "navigation"]) {
+      const panel = document.getElementById(id)?.getBoundingClientRect();
+      // A hidden panel has no size.
+      if (!panel?.width) {
+        continue;
+      }
+      // The compact toolbar spans the screen's width, so the point is above
+      // it. The other panels are docked in a corner, with room beside them.
+      if (x < panel.left) {
+        right = Math.min(right, panel.left - EDGE_GAP_PX);
+      } else if (x > panel.right) {
+        left = Math.max(left, panel.right + EDGE_GAP_PX);
+      } else if (y < panel.top) {
+        bottom = Math.min(bottom, panel.top - EDGE_GAP_PX);
+      } else if (y > panel.bottom) {
+        top = Math.max(top, panel.bottom + EDGE_GAP_PX);
+      }
+    }
+
+    return { left, top, right, bottom };
+  }
+
+  /** Places the tooltip above the cursor, or below it where there is no room
+   * above, and keeps it within the available area. */
+  private positionAt(containerPoint: L.Point) {
+    this.anchor = containerPoint;
+    const container = this.map.getContainer().getBoundingClientRect();
+    const x = container.left + containerPoint.x;
+    const y = container.top + containerPoint.y;
+    const area = this.availableArea(x, y);
+
+    // Before measuring, as these limits decide the tooltip's size.
+    this.element.style.maxHeight = `${area.bottom - area.top}px`;
+    this.element.style.setProperty(
+      "--available-width",
+      `${area.right - area.left}px`,
+    );
+    const { width, height } = this.element.getBoundingClientRect();
+
+    const above = y - CURSOR_GAP_PX - height;
+    const top = above >= area.top ? above : y + CURSOR_GAP_PX;
+    const left = x - width / 2;
+
+    const bounds = this.bounds.getBoundingClientRect();
+    this.element.style.left = `${clamp(left, area.left, area.right - width) - bounds.left}px`;
+    this.element.style.top = `${clamp(top, area.top, area.bottom - height) - bounds.top}px`;
   }
 
   private throttledQueryPointData = throttle((latLng: L.LatLng) => {

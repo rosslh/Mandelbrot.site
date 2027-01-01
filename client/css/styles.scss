@@ -168,10 +168,25 @@ html.fractal-root {
   }
 }
 
+// The part of the map the point tooltip may cover.
+.point-tooltip-bounds {
+  position: absolute;
+  inset: calc(env(safe-area-inset-top) + var(--space-8))
+    calc(env(safe-area-inset-right) + var(--space-8))
+    calc(env(safe-area-inset-bottom) + var(--space-8))
+    calc(env(safe-area-inset-left) + var(--space-8));
+  pointer-events: none;
+}
+
 // Cursor-following readout shown while ctrl is held over the fractal
 // (see PointTooltip.ts): the hovered point's coordinates and escape time.
 .point-tooltip {
+  box-sizing: border-box;
   min-width: unset;
+  // Sized by its content. Left to itself, it would be squeezed into the space
+  // to the right of its position.
+  width: max-content;
+  max-width: var(--available-width);
   border-radius: var(--border-radius-lg);
   font-size: var(--font-size-xs);
   font-variant-numeric: tabular-nums;
@@ -202,15 +217,16 @@ html.fractal-root {
   // let it wrap the full-precision (deep-zoom) values instead of overflowing.
   &.pinned {
     white-space: normal;
-    box-sizing: border-box;
-    max-width: min(320px, 100vw - 2 * var(--space-8));
+    max-width: min(320px, var(--available-width));
+    overflow-y: auto;
     padding-right: calc(var(--icon-button-size) + var(--space-12));
-    word-break: break-all;
+    overflow-wrap: anywhere;
     user-select: text;
     -webkit-user-select: text;
 
     // Deep coordinates run to hundreds of digits.
     .point-tooltip-coordinate {
+      word-break: break-all;
       max-height: 6em;
       overflow-y: auto;
     }
@@ -1051,6 +1067,11 @@ input {
     right: 0;
     bottom: calc(env(safe-area-inset-bottom) + var(--toolbar-height) + 1px);
     left: 0;
+    max-height: calc(
+      100% - var(--toolbar-height) - env(safe-area-inset-bottom) - 1px
+    );
+    overflow-y: auto;
+    overscroll-behavior: contain;
     padding: var(--space-16);
     border-width: 1px 0 0;
     border-radius: 0;
