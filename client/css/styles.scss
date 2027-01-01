@@ -504,14 +504,9 @@ datalist {
     width: 100%;
   }
 
-  // For a label slightly too long for the row: the field narrows to fit. Touch
-  // layouts are wider, and need the wrapping for the help text.
+  // For a label slightly too long for the row: the field narrows to fit.
   &.single-line {
     flex-wrap: nowrap;
-
-    @media #{media.$touch} {
-      flex-wrap: wrap;
-    }
 
     > :first-child {
       flex: none;

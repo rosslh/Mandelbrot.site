@@ -6,7 +6,7 @@ import { resetSpec, settingSpec } from "../../state/settingsController";
 import { useApp } from "../AppContext";
 import PaletteHistogramRenderer from "../PaletteHistogramRenderer";
 import { SettingCheckbox, SettingSelect, SettingSliderInput } from "../inputs";
-import { HelpLabel, Panel, ResetButton } from "./Panel";
+import { Panel, ResetButton } from "./Panel";
 
 /** The palette-range histogram (issue #49). The markup lives here; the
  * canvas painting, throttled pixel scans, and pointer-capture marker
@@ -73,7 +73,6 @@ function PaletteHistogramPanel(): JSX.Element {
         <canvas
           id="paletteHistogramCanvas"
           ref={canvasRef}
-          title="Distribution of escape times in view, with each bar inside the palette range tinted by the color it maps to. Drag the red markers to set the palette range."
           aria-label="Histogram of escape times in the current view, with bars tinted by their mapped palette color"
         ></canvas>
         <div
@@ -83,9 +82,6 @@ function PaletteHistogramPanel(): JSX.Element {
           hidden
         ></div>
       </div>
-      <p class="help-text secondary touch-only">
-        Drag the red markers to set the palette range.
-      </p>
       <dl id="paletteHistogramStats" ref={statsListRef}>
         <div>
           <dt>Min</dt>
@@ -106,7 +102,7 @@ function PaletteHistogramPanel(): JSX.Element {
           </dd>
         </div>
         <div>
-          <dt title="Fraction of visible pixels inside the set">Interior</dt>
+          <dt>In set</dt>
           <dd id="paletteStatInterior" ref={interiorStatRef}>
             –
           </dd>
@@ -143,12 +139,7 @@ export function ColorMappingPanel(): JSX.Element {
       }
     >
       <div class="input-wrapper single-line">
-        <HelpLabel
-          for="coloringMethod"
-          help="How pixels are colored. Standard: escape time. Distance estimate: distance to the set boundary, for a crisp image. Atom domains: the period of the pixel's atom domain on a categorical palette."
-        >
-          Coloring method
-        </HelpLabel>
+        <label for="coloringMethod">Coloring method</label>
         <SettingSelect
           spec={settingSpec<SelectSpec>("coloringMethod")}
           required
@@ -163,12 +154,7 @@ export function ColorMappingPanel(): JSX.Element {
         <label for="smoothColoring">Smooth coloring</label>
       </div>
       <div class="input-wrapper" hidden={mappingHidden}>
-        <HelpLabel
-          for="histogramColoring"
-          help="How strongly colors are equalized to the view: at zero, colors spread evenly across the iteration range (the classic linear mapping); at full, each color covers a similar share of the visible pixels — histogram coloring, like Equalize in image editors. In-between positions blend the two."
-        >
-          Histogram coloring
-        </HelpLabel>
+        <label for="histogramColoring">Histogram coloring</label>
         <SettingSliderInput
           spec={settingSpec<SliderSpec>("histogramColoring")}
           min="0"
@@ -179,12 +165,7 @@ export function ColorMappingPanel(): JSX.Element {
       </div>
       <div class="checkbox-wrapper" hidden={mappingHidden}>
         <SettingCheckbox spec={settingSpec<CheckboxSpec>("paletteAutoFit")} />
-        <HelpLabel
-          for="paletteAutoFit"
-          help="Fit the palette range to the escape times visible in the current view as you pan and zoom. Dragging the histogram markers sets the range by hand and turns this off."
-        >
-          Auto-fit range
-        </HelpLabel>
+        <label for="paletteAutoFit">Auto-fit range</label>
       </div>
       <PaletteHistogramPanel />
     </Panel>

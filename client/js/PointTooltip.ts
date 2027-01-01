@@ -151,9 +151,7 @@ class PointTooltip {
     this.copyButton = document.createElement("button");
     this.copyButton.type = "button";
     this.copyButton.className = "icon-button point-tooltip-copy";
-    this.copyButton.title = "Copy coordinates";
-    this.copyButton.setAttribute("aria-label", "Copy coordinates");
-    this.copyButton.innerHTML = COPY_ICON;
+    this.showCopied(false);
     this.copyButton.hidden = true;
     this.copyButton.onclick = (event) => {
       // Keep this click from reaching the map's click handler, which would
@@ -300,8 +298,7 @@ class PointTooltip {
     }
     this.pinned = null;
     this.copyButton.hidden = true;
-    this.copyButton.title = "Copy coordinates";
-    this.copyButton.innerHTML = COPY_ICON;
+    this.showCopied(false);
     this.touchActions.hidden = true;
     this.element.classList.remove("pinned");
     this.element.style.pointerEvents = "";
@@ -326,13 +323,19 @@ class PointTooltip {
     return button;
   }
 
+  private showCopied(copied: boolean) {
+    const title = copied ? "Copied" : "Copy coordinates";
+    this.copyButton.title = title;
+    this.copyButton.setAttribute("aria-label", title);
+    this.copyButton.innerHTML = copied ? "✓" : COPY_ICON;
+  }
+
   private async copyPinnedCoordinates() {
     if (!this.pinned) {
       return;
     }
     if (await copyText(`${this.pinned.re}, ${this.pinned.im}`)) {
-      this.copyButton.title = "Copied!";
-      this.copyButton.textContent = "✓";
+      this.showCopied(true);
     }
   }
 

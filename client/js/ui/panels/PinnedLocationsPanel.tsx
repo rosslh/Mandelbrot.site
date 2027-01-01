@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { PinnedLocation } from "../../state/uiState";
 import { copyText } from "../../device";
 import { useApp } from "../AppContext";
+import { IconButton } from "../controls";
 import { CopyIcon, PencilIcon, PinIcon, TrashIcon } from "../icons";
 import { Panel } from "./Panel";
 
@@ -76,12 +77,7 @@ function PinnedLocationRow({
       {/* The row itself is a link to the share URL: clicking (or activating
           with the keyboard) navigates there, which reapplies the saved view
           on load. */}
-      <a
-        class="pinned-location-link"
-        href={location.url}
-        title={location.url}
-        hidden={renaming}
-      >
+      <a class="pinned-location-link" href={location.url} hidden={renaming}>
         {location.name ?? dateLabel(location)}
       </a>
       {renaming && (
@@ -96,11 +92,9 @@ function PinnedLocationRow({
         />
       )}
       <div class="pinned-location-actions">
-        <button
-          type="button"
-          class="icon-button pinned-location-action"
+        <IconButton
+          class="pinned-location-action"
           title="Rename"
-          aria-label="Rename"
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -108,12 +102,10 @@ function PinnedLocationRow({
           }}
         >
           <PencilIcon />
-        </button>
-        <button
-          type="button"
-          class="icon-button pinned-location-action"
+        </IconButton>
+        <IconButton
+          class="pinned-location-action"
           title={copied ? "Copied" : "Copy link"}
-          aria-label={copied ? "Copied" : "Copy link"}
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -124,12 +116,10 @@ function PinnedLocationRow({
           }}
         >
           {copied ? "✓" : <CopyIcon />}
-        </button>
-        <button
-          type="button"
-          class="icon-button pinned-location-action"
+        </IconButton>
+        <IconButton
+          class="pinned-location-action"
           title="Remove"
-          aria-label="Remove"
           onClick={(event) => {
             event.preventDefault();
             event.stopPropagation();
@@ -137,7 +127,7 @@ function PinnedLocationRow({
           }}
         >
           <TrashIcon />
-        </button>
+        </IconButton>
       </div>
     </li>
   );

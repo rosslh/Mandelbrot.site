@@ -176,35 +176,6 @@ button {
   }
 }
 
-// A label whose explanation is a `title` tooltip. Where nothing can hover, a
-// button beside it shows the same text under the row (see <HelpLabel>).
-.label-with-help {
-  display: flex;
-  align-items: center;
-}
-
-.help-button {
-  // Its size is for the finger; it shouldn't make the row taller.
-  margin: -10px 0;
-
-  &[aria-expanded="true"] {
-    color: var(--color-text);
-    background: none;
-  }
-
-  @media not all and #{media.$no-hover} {
-    display: none;
-  }
-}
-
-.help-text {
-  // After the row's field, on a line of its own.
-  order: 1;
-  width: 100%;
-  margin: 0;
-  line-height: 1.4;
-}
-
 .touch-only {
   @media not all and #{media.$no-hover} {
     display: none;

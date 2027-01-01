@@ -25,18 +25,17 @@ Use the role tokens (`--color-*`, `--surface-*`, `--border-*`) rather than the g
 
 ## Controls
 
-| Control                                   | Use                                                                                                              |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `<button>`                                | The primary action, at most one per surface                                                                      |
-| `.button-secondary`                       | An action attached to a field, such as ×2 and ÷2                                                                 |
-| `.button-quiet`                           | The way out, such as Cancel                                                                                      |
-| `.icon-button`, plus `.icon-button-large` | Icon-only actions; always give them a `title`                                                                    |
-| `<input>`, `<select>`                     | Styled by default, including checkboxes and sliders                                                              |
-| `.checkbox-wrapper`                       | A checkbox and its label                                                                                         |
-| `<SegmentedChoice>`                       | Two or three short options; use a `<select>` for more. Add a `description` when an option's effect isn't obvious |
-| `<HelpLabel>`                             | A setting's label with an explanation: a tooltip, or a button that shows it where nothing can hover              |
-| `<Field>`                                 | A labeled row in a dialog                                                                                        |
-| `.secondary`                              | Small supporting text                                                                                            |
+| Control                         | Use                                                                                                              |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `<button>`                      | The primary action, at most one per surface                                                                      |
+| `.button-secondary`             | An action attached to a field, such as ×2 and ÷2                                                                 |
+| `.button-quiet`                 | The way out, such as Cancel                                                                                      |
+| `<IconButton>`, or with `large` | Icon-only actions; the `title` is the tooltip and the accessible name                                            |
+| `<input>`, `<select>`           | Styled by default, including checkboxes and sliders                                                              |
+| `.checkbox-wrapper`             | A checkbox and its label                                                                                         |
+| `<SegmentedChoice>`             | Two or three short options; use a `<select>` for more. Add a `description` when an option's effect isn't obvious |
+| `<Field>`                       | A labeled row in a dialog                                                                                        |
+| `.secondary`                    | Small supporting text                                                                                            |
 
 ## Surfaces
 
@@ -50,7 +49,7 @@ Screen size and touch are separate questions: a tablet is large but has no mouse
 
 - `$compact` changes the layout. The sidebar becomes a toolbar at the bottom of the screen, and the settings and the site's links open from it as sheets that leave the fractal in view. Phones on their side dock both at the right. `.compact-only` and `.compact-hidden` show and hide parts of the page.
 - `$touch` changes sizes. Raise the tokens (`--control-height`, `--icon-button-size`) rather than single controls, and keep targets at 40px or more.
-- `$no-hover` is for anything that hovering would reveal. Don't put information only in a `title`; use `<HelpLabel>` or `.touch-only` text.
+- `$no-hover` is for anything that hovering would reveal. Don't put information only in a `title`; show it as text, with `.touch-only` if only touch needs it.
 - Keep fields at 16px or larger on phones; iOS zooms the page into smaller ones.
 
 What the browser can do (share files, go full screen, draw a large canvas) is checked in [`js/device.ts`](../js/device.ts), never guessed from the screen or the browser's name.

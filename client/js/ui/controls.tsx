@@ -3,6 +3,31 @@
 
 import type { ComponentChildren, JSX } from "preact";
 
+/** An icon-only button. Its title is both the tooltip and the accessible
+ * name. */
+export function IconButton({
+  title,
+  large = false,
+  class: className,
+  ...props
+}: Omit<JSX.IntrinsicElements["button"], "title" | "class"> & {
+  title: string;
+  large?: boolean;
+  class?: string;
+}): JSX.Element {
+  const classes = ["icon-button", large && "icon-button-large", className];
+
+  return (
+    <button
+      type="button"
+      {...props}
+      class={classes.filter(Boolean).join(" ")}
+      title={title}
+      aria-label={title}
+    />
+  );
+}
+
 /** One labeled row of a dialog's form. The label is plain text that names its
  * controls through `aria-labelledby`, since a row can hold several. */
 export function Field({

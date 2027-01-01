@@ -18,7 +18,7 @@ import { isGpuAvailable } from "../../state/gpuPreference";
 import { tierLegendEntries } from "../../tierOverlay";
 import { useApp } from "../AppContext";
 import { SettingCheckbox, SettingNumberInput, SettingSelect } from "../inputs";
-import { HelpLabel, Panel, ResetButton } from "./Panel";
+import { Panel, ResetButton } from "./Panel";
 
 // The full set of supersampling rungs; visibility, order and labels are
 // derived per devicePixelRatio below.
@@ -126,12 +126,7 @@ function UpscalingSetting(): JSX.Element | null {
   return (
     <div class="checkbox-wrapper">
       <SettingCheckbox spec={settingSpec<CheckboxSpec>("smoothUpscaling")} />
-      <HelpLabel
-        for="smoothUpscaling"
-        help="Blend between pixels when the image is scaled up: while zooming, and all the time below native resolution. When off, each pixel is a solid block."
-      >
-        Smooth upscaling
-      </HelpLabel>
+      <label for="smoothUpscaling">Smooth upscaling</label>
     </div>
   );
 }
@@ -153,12 +148,7 @@ function RendererSetting(): JSX.Element | null {
   return (
     <div>
       <div class="input-wrapper">
-        <HelpLabel
-          for="renderer"
-          help="Auto uses the GPU for deep zooms, where it is much faster. Either way, the CPU draws what the GPU can't."
-        >
-          Renderer
-        </HelpLabel>
+        <label for="renderer">Renderer</label>
         <SettingSelect spec={settingSpec<SelectSpec>("renderer")}>
           <option value="auto">Auto</option>
           <option value="cpu">CPU</option>
@@ -245,12 +235,7 @@ export function RenderSettingsPanel(): JSX.Element {
         <SettingNumberInput spec={powerSpec} />
       </div>
       <div class="input-wrapper">
-        <HelpLabel
-          for="supersampling"
-          help="Tile render resolution, as a multiple of the tile's on-screen size. 1× renders at exactly that size; lower options render faster but show less detail; the option marked native matches the display pixel-for-pixel; supersampled options render beyond native resolution and downscale, anti-aliasing the image at a cost that grows with the square of the factor."
-        >
-          Resolution
-        </HelpLabel>
+        <label for="supersampling">Resolution</label>
         <ResolutionSelect />
       </div>
       <UpscalingSetting />
@@ -260,12 +245,9 @@ export function RenderSettingsPanel(): JSX.Element {
           <SettingCheckbox
             spec={settingSpec<CheckboxSpec>("showTierOverlay")}
           />
-          <HelpLabel
-            for="showTierOverlay"
-            help="Tint each tile by the numeric precision path (direct f64, perturbation, or hybrid float-exp) the renderer picked for it."
-          >
+          <label for="showTierOverlay">
             Precision overlay <span class="secondary">(Diagnostic)</span>
-          </HelpLabel>
+          </label>
         </div>
       )}
       <TierLegend />

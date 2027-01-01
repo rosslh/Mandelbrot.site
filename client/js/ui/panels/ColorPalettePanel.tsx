@@ -7,7 +7,7 @@ import {
   SettingSelect,
   SettingSliderInput,
 } from "../inputs";
-import { HelpLabel, Panel, ResetButton } from "./Panel";
+import { Panel, ResetButton } from "./Panel";
 
 export function ColorPalettePanel(): JSX.Element {
   return (
@@ -77,12 +77,7 @@ export function ColorPalettePanel(): JSX.Element {
         </SettingSelect>
       </div>
       <div class="input-wrapper">
-        <HelpLabel
-          for="colorDensity"
-          help="How many times the palette repeats across the palette range. Non-cyclical palettes alternate direction on each repeat so the colors stay seamless."
-        >
-          Color density
-        </HelpLabel>
+        <label for="colorDensity">Color density</label>
         <SettingNumberInput
           spec={settingSpec<NumberSpec>("colorDensity")}
           min="1"
@@ -91,12 +86,7 @@ export function ColorPalettePanel(): JSX.Element {
         />
       </div>
       <div class="input-wrapper">
-        <HelpLabel
-          for="paletteOffset"
-          help="Slides the palette along the range, choosing which color the range starts on. With a color density of two or more (or a cyclical palette) the pattern glides seamlessly; a single pass wraps instead, showing a seam where the palette's ends meet. Every color stays in use either way."
-        >
-          Palette offset
-        </HelpLabel>
+        <label for="paletteOffset">Palette offset</label>
         <SettingSliderInput
           spec={settingSpec<SliderSpec>("paletteOffset")}
           min="0"

@@ -4,6 +4,7 @@ import { logEvent } from "../analytics";
 import { canShareLinks, copyText, openShareSheet } from "../device";
 import type { CompactPanel } from "../state/uiState";
 import { useApp } from "./AppContext";
+import { IconButton } from "./controls";
 import {
   AnimateIcon,
   ExitFullscreenIcon,
@@ -62,94 +63,88 @@ export function ButtonBar(): JSX.Element {
 
   return (
     <div class="button-wrapper">
-      <button
+      <IconButton
         id="toggleSettings"
         title="Settings"
-        class="icon-button icon-button-large compact-only"
-        type="button"
+        large
+        class="compact-only"
         aria-expanded={ui.compactPanel.value === "settings"}
         aria-controls="panels"
         onClick={() => toggleCompactPanel("settings")}
       >
         <SettingsIcon />
-      </button>
+      </IconButton>
       {canSaveImage && (
-        <button
+        <IconButton
           id="saveImage"
           title="Save image"
-          class="icon-button icon-button-large"
-          type="button"
+          large
           onClick={(event) => {
             event.stopPropagation();
             ui.saveImageModalOpen.value = !ui.saveImageModalOpen.value;
           }}
         >
           <SaveIcon />
-        </button>
+        </IconButton>
       )}
       {canAnimate && (
-        <button
+        <IconButton
           id="animateZoom"
           title="Generate zoom animation"
-          class="icon-button icon-button-large"
-          type="button"
+          large
           onClick={(event) => {
             event.stopPropagation();
             ui.animateModalOpen.value = !ui.animateModalOpen.value;
           }}
         >
           <AnimateIcon />
-        </button>
+        </IconButton>
       )}
-      <button
+      <IconButton
         id="shareButton"
         title="Share current view"
-        class="icon-button icon-button-large"
-        type="button"
+        large
         onClick={share}
       >
         <PinIcon />
-      </button>
-      <button
+      </IconButton>
+      <IconButton
         id="hideControls"
         title="Hide controls"
-        class="icon-button icon-button-large"
-        type="button"
+        large
         onClick={() => document.body.classList.add("hide-overlays")}
       >
         <HideIcon />
-      </button>
-      <button
+      </IconButton>
+      <IconButton
         id="showControls"
         title="Show controls"
-        class="icon-button icon-button-large"
-        type="button"
+        large
         onClick={() => document.body.classList.remove("hide-overlays")}
       >
         <ShowIcon />
-      </button>
+      </IconButton>
       {canFullscreen && (
-        <button
+        <IconButton
           id="fullScreen"
           title={isFullscreen ? "Exit full screen" : "Full screen"}
-          class="icon-button icon-button-large"
-          type="button"
+          large
           onClick={toggleFullScreen}
         >
           {isFullscreen ? <ExitFullscreenIcon /> : <FullscreenIcon />}
-        </button>
+        </IconButton>
       )}
-      <button
+      <IconButton
         id="toggleAbout"
         title="About this site"
-        class="icon-button icon-button-large compact-only"
-        type="button"
+        large
+        class="compact-only"
         aria-expanded={ui.compactPanel.value === "about"}
         aria-controls="navigation"
         onClick={() => toggleCompactPanel("about")}
       >
         <InfoIcon />
-      </button>
+      </IconButton>
     </div>
   );
 }
