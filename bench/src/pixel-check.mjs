@@ -13,29 +13,25 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "./args.mjs";
 import { pathwayFor } from "./normalize.mjs";
 import { checkOutput } from "./output-check.mjs";
 
 const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const USAGE =
-  "Usage: node src/pixel-check.mjs --b <variant> [--a baseline] [--filter <s>] [--exact]";
-
-function parseArgs(argv) {
-  const opts = { a: "baseline", b: null, filter: null, exact: false };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--a") opts.a = argv[++i];
-    else if (arg === "--b") opts.b = argv[++i];
-    else if (arg === "--filter") opts.filter = argv[++i];
-    else if (arg === "--exact") opts.exact = true;
-    else throw new Error(`Unexpected argument: ${arg}\n${USAGE}`);
-  }
-  if (!opts.a || !opts.b) throw new Error(USAGE);
-  return opts;
-}
-
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = parseArgs(
+    {
+      a: [String, "baseline"],
+      b: [String],
+      filter: [String],
+      exact: [Boolean, false],
+    },
+    {
+      required: ["a", "b"],
+      usage:
+        "Usage: node src/pixel-check.mjs --b <variant> [--a baseline] [--filter <s>] [--exact]",
+    },
+  );
   const corpus = JSON.parse(
     readFileSync(join(benchDir, "corpus", "corpus.json"), "utf8"),
   );

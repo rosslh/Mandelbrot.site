@@ -12,8 +12,6 @@ export const RenderTier = {
   FloatExp: 2,
 } as const;
 
-export type RenderTierValue = (typeof RenderTier)[keyof typeof RenderTier];
-
 type TierStyle = {
   label: string;
   // Short badge text; the full name lives in the legend.

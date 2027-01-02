@@ -110,41 +110,39 @@ export type FrameColoring = {
 
 // Renders one tile of an animation's layers and returns the parts of the
 // video's frames it covers (see frameLayers.ts and layerTile.ts).
-export type LayerTilePayload = {
-  // The tile's samples. Must include the escape values.
-  render: TileRenderPayload;
-  tile: LayerTile;
-  // One for each of the tile's pieces.
-  colorings: FrameColoring[];
-  frameWidth: number;
-  frameHeight: number;
-};
 export type LayerTileRequest = {
   type: "layerTile";
-  payload: LayerTilePayload;
+  payload: {
+    // The tile's samples. Must include the escape values.
+    render: TileRenderPayload;
+    tile: LayerTile;
+    // One for each of the tile's pieces.
+    colorings: FrameColoring[];
+    frameWidth: number;
+    frameHeight: number;
+  };
 };
 
 // A Julia thumbnail render (issue #12). Unlike a Mandelbrot tile the view is
 // fixed (the whole set is framed), so only the parameter `c` under the cursor
 // plus the shared appearance settings ride along — no origin or tile geometry.
 // Mirrors the serde `JuliaRenderOptions` struct in mandelbrot/src/lib.rs.
-export type JuliaRenderPayload = {
-  cRe: number;
-  cIm: number;
-  maxIterations: number;
-  power: number;
-  imageWidth: number;
-  imageHeight: number;
-  smoothColoring: boolean;
-  // Whether to return the per-pixel escape values, so the panel can refit the
-  // palette to the thumbnail's own iteration range and recolor (auto palette
-  // mode); skipped otherwise to avoid the transfer.
-  includeValues: boolean;
-  coloring: ColoringOptions;
-};
 export type JuliaRequest = {
   type: "julia";
-  payload: JuliaRenderPayload;
+  payload: {
+    cRe: number;
+    cIm: number;
+    maxIterations: number;
+    power: number;
+    imageWidth: number;
+    imageHeight: number;
+    smoothColoring: boolean;
+    // Whether to return the per-pixel escape values, so the panel can refit the
+    // palette to the thumbnail's own iteration range and recolor (auto palette
+    // mode); skipped otherwise to avoid the transfer.
+    includeValues: boolean;
+    coloring: ColoringOptions;
+  };
 };
 
 // A single point in the complex plane, described exactly like a tile render
@@ -158,68 +156,50 @@ export type PointLocation = {
   zoomOffset: number;
 };
 // Mirrors the serde `PointQueryOptions` struct in mandelbrot/src/lib.rs.
-export type PointQueryPayload = PointLocation & {
+type PointQueryPayload = PointLocation & {
   maxIterations: number;
   power: number;
 };
-// Requests the exterior distance estimate from a point to the set boundary.
-export type DistanceEstimateRequest = {
-  type: "distanceEstimate";
-  payload: PointQueryPayload;
-};
-// Requests the period of the attracting cycle at a point (in-set points only).
-export type PeriodRequest = {
-  type: "period";
+// Requests, by type: the exterior distance estimate from a point to the set
+// boundary, and the period of its attracting cycle (in-set points only).
+export type PointRequest = {
+  type: "distanceEstimate" | "period";
   payload: PointQueryPayload;
 };
 // Requests the exact center (nucleus) of the minibrot around a clicked point.
 // Mirrors the serde `NucleusQueryOptions` struct in mandelbrot/src/lib.rs.
-export type NucleusQueryPayload = PointQueryPayload & {
-  // Distance from the point to the farthest viewport corner, in tile units
-  // at `tileZoom`: the search never returns a nucleus beyond it.
-  viewRadius: number;
-};
 export type NucleusRequest = {
   type: "minibrotNucleus";
-  payload: NucleusQueryPayload;
+  payload: PointQueryPayload & {
+    // Distance from the point to the farthest viewport corner, in tile units
+    // at `tileZoom`: the search never returns a nucleus beyond it.
+    viewRadius: number;
+  };
 };
-export type RecolorPayload = {
-  // Per-pixel smoothed escape values captured when the tile was rendered.
-  values: Float32Array;
-  coloring: ColoringOptions;
+export type RecolorRequest = {
+  type: "recolor";
+  // `values` are the smoothed escape values captured when a tile was rendered.
+  payload: { values: Float32Array; coloring: ColoringOptions };
 };
-export type RecolorRequest = { type: "recolor"; payload: RecolorPayload };
-export type OptimisePayload = { buffer: ArrayBuffer };
-export type OptimiseRequest = { type: "optimise"; payload: OptimisePayload };
-// Tier-up warmup for the deep general-exponent (multibrot) perturbation
-// kernel; returns nothing. Sent once per worker at pool spawn when the
-// view's power != 2 and it is already at deep-zoom depth.
-export type WarmupGeneralRequest = { type: "warmupGeneral" };
-// Tier-up warmup for the direct-tier general-exponent stream kernel;
-// returns nothing. Sent once per worker at pool spawn when the view's
-// power != 2 at direct depth (effective zoom < DEEP_ZOOM_THRESHOLD).
-export type WarmupGeneralDirectRequest = { type: "warmupGeneralDirect" };
-// Tier-up warmup for the perturbation-f64 stream kernel; returns nothing.
-// Sent once per worker at pool spawn when the view is already at deep-zoom
-// depth (power 2, effective zoom >= DEEP_ZOOM_THRESHOLD).
-export type WarmupDeepRequest = { type: "warmupDeep" };
-// Tier-up warmup for the hybrid float-exp stream kernel; returns nothing.
-// Sent once per worker at pool spawn when the view is already at float-exp
-// depth (power 2, effective zoom >= FLOAT_EXP_THRESHOLD).
-export type WarmupFloatExpRequest = { type: "warmupFloatExp" };
+export type OptimiseRequest = {
+  type: "optimise";
+  payload: { buffer: ArrayBuffer };
+};
+// The wasm kernels beyond the one that every worker warms up, each used by a
+// different kind of view (see worker.js).
+export type WarmupKernel = "general" | "generalDirect" | "deep" | "floatExp";
+// Warms up the kernel the starting view needs; returns nothing. Sent once per
+// worker at pool spawn.
+export type WarmupRequest = { type: "warmup"; kernel: WarmupKernel };
 export type WorkerRequest =
   | CalculateRequest
   | LayerTileRequest
   | JuliaRequest
-  | DistanceEstimateRequest
-  | PeriodRequest
+  | PointRequest
   | NucleusRequest
   | OptimiseRequest
   | RecolorRequest
-  | WarmupGeneralRequest
-  | WarmupGeneralDirectRequest
-  | WarmupDeepRequest
-  | WarmupFloatExpRequest;
+  | WarmupRequest;
 
 export type MandelbrotResponse = {
   image: Uint8Array;
@@ -239,31 +219,26 @@ export type MandelbrotResponse = {
   // apart.
   lane: "wasm" | "gpu";
 };
-// RGBA bytes of each of the tile's pieces, in order.
-export type LayerTileResponse = Uint8Array[];
-export type OptimiseResponse = ArrayBuffer;
-export type RecolorResponse = Uint8Array;
-// Exterior distance estimate in complex-plane units, or negative when the
-// point is inside the set (no exterior distance).
-export type DistanceEstimateResponse = number;
-// Period of the attracting cycle, or 0 when the point is not in the set (or no
-// cycle was resolved).
-export type PeriodResponse = number;
-// The nucleus as arbitrary-precision decimal strings (plain or scientific
-// notation) plus its period, or null when no minibrot center within the view
-// was found.
-export type NucleusResponse = {
-  re: string;
-  im: string;
+/** What the worker answers to each type of request. */
+export type WorkerResponses = {
+  calculate: MandelbrotResponse;
+  // RGBA bytes of each of the tile's pieces, in order.
+  layerTile: Uint8Array[];
+  julia: MandelbrotResponse;
+  // Complex-plane units, or negative when the point is inside the set.
+  distanceEstimate: number;
+  // 0 when the point is not in the set (or no cycle was resolved).
   period: number;
-} | null;
-export type WorkerResponse =
-  | MandelbrotResponse
-  | LayerTileResponse
-  | DistanceEstimateResponse
-  | PeriodResponse
-  | NucleusResponse
-  | OptimiseResponse
-  | RecolorResponse;
+  // Arbitrary-precision decimal strings (plain or scientific notation), or
+  // null when no minibrot center within the view was found.
+  minibrotNucleus: { re: string; im: string; period: number } | null;
+  // RGBA bytes.
+  recolor: Uint8Array;
+  optimise: ArrayBuffer;
+  warmup: void;
+};
 
-export type TaskThread = FunctionThread<[WorkerRequest], WorkerResponse>;
+export type TaskThread = FunctionThread<
+  [WorkerRequest],
+  WorkerResponses[keyof WorkerResponses]
+>;

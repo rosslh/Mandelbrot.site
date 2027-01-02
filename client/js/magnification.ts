@@ -12,7 +12,7 @@
 // The whole set fits the viewport at the initial desktop zoom.
 export const FULL_SET_ZOOM = 3;
 
-const LOG10_2 = Math.log10(2);
+export const LOG10_2 = Math.log10(2);
 
 // Magnifications below this are shown exactly; from here up, scientific
 // notation is more readable than a long run of digits.
@@ -33,16 +33,26 @@ export function formatMagnification(effectiveZoom: number): string {
       : String(Number(value.toPrecision(4)));
   }
 
-  let exponent = Math.floor(log10);
   // Three significant digits keep the string short while still parsing back
   // to the same zoom level (a level is ~30% in magnification; the rounding
   // error here is under 1%).
-  let mantissa = Number((10 ** (log10 - exponent)).toPrecision(3));
-  if (mantissa >= 10) {
-    mantissa /= 10;
-    exponent += 1;
-  }
+  const { mantissa, exponent } = scientificParts(log10, 3);
   return `${mantissa}e${exponent}`;
+}
+
+/** Splits 10^`log10` into a rounded mantissa and an exponent. Taking the
+ * logarithm allows for values far beyond the range of ordinary numbers. */
+export function scientificParts(
+  log10: number,
+  significantDigits: number,
+): { mantissa: number; exponent: number } {
+  const exponent = Math.floor(log10);
+  const mantissa = Number(
+    (10 ** (log10 - exponent)).toPrecision(significantDigits),
+  );
+  return mantissa >= 10
+    ? { mantissa: mantissa / 10, exponent: exponent + 1 }
+    : { mantissa, exponent };
 }
 
 /** Parses a magnification entered in the panel ("32", "0.5", "1,024",

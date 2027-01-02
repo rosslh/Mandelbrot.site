@@ -15,39 +15,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname, cpus, platform, arch } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { list, parseArgs, path } from "./args.mjs";
 import { caseToWasmArgs, pathwayFor, validateCase, PATHWAYS } from "./normalize.mjs";
 import { readVariantMeta, startSession } from "./session.mjs";
 import { median, mad } from "./stats.mjs";
 import { formatComparison } from "./compare.mjs";
 
 const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-
-function parseArgs(argv) {
-  const opts = {
-    variants: null,
-    corpus: join(benchDir, "corpus", "corpus.json"),
-    filter: null,
-    samples: 10,
-    warmup: 3,
-    budgetMs: 15000,
-    out: null,
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--variants") opts.variants = argv[++i].split(",");
-    else if (arg === "--corpus") opts.corpus = resolve(argv[++i]);
-    else if (arg === "--filter") opts.filter = argv[++i];
-    else if (arg === "--samples") opts.samples = Number(argv[++i]);
-    else if (arg === "--warmup") opts.warmup = Number(argv[++i]);
-    else if (arg === "--budget-ms") opts.budgetMs = Number(argv[++i]);
-    else if (arg === "--out") opts.out = resolve(argv[++i]);
-    else throw new Error(`Unexpected argument: ${arg}`);
-  }
-  if (!opts.variants || opts.variants.length === 0) {
-    throw new Error("Usage: node src/run.mjs --variants baseline[,candidate,...] [options]");
-  }
-  return opts;
-}
 
 function loadCases(corpusPath, filter) {
   const corpus = JSON.parse(readFileSync(corpusPath, "utf8"));
@@ -83,7 +57,21 @@ function loadCases(corpusPath, filter) {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = parseArgs(
+    {
+      variants: [list],
+      corpus: [path, join(benchDir, "corpus", "corpus.json")],
+      filter: [String],
+      samples: [Number, 10],
+      warmup: [Number, 3],
+      budgetMs: [Number, 15000],
+      out: [path],
+    },
+    {
+      required: ["variants"],
+      usage: "Usage: node src/run.mjs --variants baseline[,candidate,...] [options]",
+    },
+  );
   const { defaults, cases } = loadCases(opts.corpus, opts.filter);
   const variantMetas = Object.fromEntries(
     opts.variants.map((name) => [name, readVariantMeta(name)]),

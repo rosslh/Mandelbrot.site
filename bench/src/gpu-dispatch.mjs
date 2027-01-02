@@ -10,6 +10,7 @@
 // Not a verdict run: it measures a bound, so a busy CPU only makes it
 // pessimistic. It still refuses to run without a hardware adapter.
 
+import { parseArgs } from "./args.mjs";
 import { isHardwareWebGPU, probeGpu } from "./gpu-probe.mjs";
 import { loadMathsInPage } from "./maths.mjs";
 import { caseToWasmArgs } from "./normalize.mjs";
@@ -37,18 +38,6 @@ const CASES = [
   },
 ];
 
-function parseArgs(argv) {
-  const opts = { rounds: 3, pool: 7, filter: null };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--rounds") opts.rounds = Number(argv[++i]);
-    else if (arg === "--pool") opts.pool = Number(argv[++i]);
-    else if (arg === "--filter") opts.filter = argv[++i];
-    else throw new Error(`Unexpected argument: ${arg}`);
-  }
-  return opts;
-}
-
 function request(benchCase) {
   const [payload] = caseToWasmArgs(benchCase, {
     exponent: 2,
@@ -70,7 +59,11 @@ function request(benchCase) {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = parseArgs({
+    rounds: [Number, 3],
+    pool: [Number, 7],
+    filter: [String],
+  });
   const cases = CASES.filter((c) => !opts.filter || c.id.includes(opts.filter));
   const session = await startSession([]);
   try {

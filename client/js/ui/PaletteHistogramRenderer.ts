@@ -1,4 +1,5 @@
 import throttle from "lodash/throttle";
+import type { Signal } from "@preact/signals";
 import type MandelbrotMap from "../MandelbrotMap";
 import type { ViewHistogram } from "../TileCache";
 import { coloringOptions, isFixedPaletteMethod } from "../config";
@@ -39,17 +40,28 @@ function formatCount(value: number): string {
   return Math.round(value).toLocaleString();
 }
 
-export type PaletteHistogramElements = {
-  container: HTMLElement;
-  canvas: HTMLCanvasElement;
-  canvasWrap: HTMLElement;
-  spinner: HTMLElement;
-  statsList: HTMLElement;
-  minStat: HTMLElement;
-  maxStat: HTMLElement;
-  medianStat: HTMLElement;
-  interiorStat: HTMLElement;
-};
+/** What the panel shows: a view's distribution, "loading" while its tiles are
+ * still rendering, or null for the fixed-palette rendering modes, which ignore
+ * the palette range. */
+export type HistogramView = ViewHistogram | "loading" | null;
+
+/** The readout beside the bars, as label and value. The palette floor and
+ * ceiling clip the raw [min, max] domain; this reports the domain itself. */
+export function histogramStats(view: HistogramView): [string, string][] {
+  if (view === null || view === "loading") {
+    return [];
+  }
+  const totalMass = view.escapedMass + view.interiorMass;
+  return [
+    ["Min", formatCount(view.min)],
+    ["Max", formatCount(view.max)],
+    ["Median", formatCount(view.median)],
+    [
+      "In set",
+      totalMass > 0 ? formatPercent(view.interiorMass / totalMass) : "0%",
+    ],
+  ];
+}
 
 /** The levels-style iteration histogram in the palette-range panel (issue
  * #49): the center-weighted distribution of visible escape values that palette
@@ -73,19 +85,12 @@ export type PaletteHistogramElements = {
  *
  * Pointer-capture dragging, throttled pixel scans, and canvas painting live
  * here as imperative code; the PaletteHistogramPanel component owns the
- * markup and this renderer's lifecycle, and passes the elements in. */
+ * markup, which follows `view`, and this renderer's lifecycle. */
 class PaletteHistogramRenderer {
   private map: MandelbrotMap;
-  private container: HTMLElement;
   private canvas: HTMLCanvasElement;
-  private canvasWrap: HTMLElement;
-  private spinner: HTMLElement;
   private ctx: CanvasRenderingContext2D | null;
-  private statsList: HTMLElement;
-  private minStat: HTMLElement;
-  private maxStat: HTMLElement;
-  private medianStat: HTMLElement;
-  private interiorStat: HTMLElement;
+  private view: Signal<HistogramView>;
   // The last computed distribution, so a marker drag can repaint the bounds
   // (and map a pointer x to an iteration value) without rescanning pixels.
   private lastStats: ViewHistogram | null = null;
@@ -100,19 +105,15 @@ class PaletteHistogramRenderer {
   private barColorsKey: string | null = null;
   private barColorsFetchKey: string | null = null;
 
-  constructor(map: MandelbrotMap, elements: PaletteHistogramElements) {
+  constructor(
+    map: MandelbrotMap,
+    canvas: HTMLCanvasElement,
+    view: Signal<HistogramView>,
+  ) {
     this.map = map;
-
-    this.container = elements.container;
-    this.canvas = elements.canvas;
-    this.canvasWrap = elements.canvasWrap;
-    this.spinner = elements.spinner;
-    this.ctx = this.canvas.getContext("2d");
-    this.statsList = elements.statsList;
-    this.minStat = elements.minStat;
-    this.maxStat = elements.maxStat;
-    this.medianStat = elements.medianStat;
-    this.interiorStat = elements.interiorStat;
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+    this.view = view;
     this.setupDragging();
 
     // Redraw as tiles settle, the view moves, and the palette is re-fitted;
@@ -141,7 +142,7 @@ class PaletteHistogramRenderer {
     // drags.
     if (isFixedPaletteMethod(this.map.config)) {
       this.lastStats = null;
-      this.hideHistogram();
+      this.view.value = null;
       return;
     }
 
@@ -150,50 +151,13 @@ class PaletteHistogramRenderer {
     this.render(stats);
   }, UPDATE_THROTTLE_MS);
 
-  /** Blanks the histogram and stats (the fixed-palette rendering modes,
-   * where the panel does not apply). */
-  private hideHistogram() {
-    this.canvasWrap.hidden = true;
-    this.statsList.hidden = true;
-    this.spinner.hidden = true;
-    this.container.classList.remove("loading");
-  }
-
-  /** The current view has no scanned pixels yet (its tiles are still
-   * rendering): keep the last-drawn histogram up, dimmed beneath a loading
-   * spinner, rather than blanking the panel. The stats are hidden outright —
-   * stale numbers read as current more easily than stale bars do. */
-  private showLoading() {
-    this.canvasWrap.hidden = false;
-    this.statsList.hidden = true;
-    this.spinner.hidden = false;
-    this.container.classList.add("loading");
-  }
-
   private render(stats: ViewHistogram | null) {
-    const hasData = stats !== null && stats.escapedMass > 0;
-    if (!stats || !hasData) {
-      this.showLoading();
+    if (!stats || stats.escapedMass <= 0) {
+      this.view.value = "loading";
       return;
     }
-    this.canvasWrap.hidden = false;
-    this.statsList.hidden = false;
-    this.spinner.hidden = true;
-    this.container.classList.remove("loading");
-
-    this.renderStats(stats);
+    this.view.value = stats;
     this.renderCanvas(stats);
-  }
-
-  private renderStats(stats: ViewHistogram) {
-    // The palette floor and ceiling clip the raw [min, max] domain; report the
-    // domain itself as the view's escape-time extent.
-    this.minStat.textContent = formatCount(stats.min);
-    this.maxStat.textContent = formatCount(stats.max);
-    this.medianStat.textContent = formatCount(stats.median);
-    const totalMass = stats.escapedMass + stats.interiorMass;
-    this.interiorStat.textContent =
-      totalMass > 0 ? formatPercent(stats.interiorMass / totalMass) : "0%";
   }
 
   private renderCanvas(stats: ViewHistogram) {

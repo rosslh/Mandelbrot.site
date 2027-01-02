@@ -251,7 +251,6 @@ export type NumberSpec = BaseSpec & {
   control: "number";
   min: number;
   max: number;
-  allowFraction?: boolean;
   // Changing this setting moves the map back to the initial view (the
   // power picks a different fractal, so the old position is meaningless).
   resetView?: boolean;

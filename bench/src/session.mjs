@@ -21,17 +21,27 @@ export function readVariantMeta(name) {
   }
 }
 
-export async function startSession(variantNames) {
-  const { server, port } = await startServer();
-  const browser = await puppeteer.launch({
+// Fails DNS for everything except localhost: no telemetry, no external fetches
+// (ipapi.co, github buttons), no network noise. Page-level request interception
+// can't do this — it never sees requests made inside dedicated workers and
+// stalls them instead.
+export const OFFLINE = "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1";
+
+export function launchBrowser(flags) {
+  return puppeteer.launch({
     args: [
-      "--js-flags=--expose-gc",
       "--disable-background-timer-throttling",
       "--disable-renderer-backgrounding",
       "--disable-backgrounding-occluded-windows",
       ...(process.env.CI ? ["--no-sandbox"] : []),
+      ...flags,
     ],
   });
+}
+
+export async function startSession(variantNames) {
+  const { server, port } = await startServer();
+  const browser = await launchBrowser(["--js-flags=--expose-gc"]);
   const page = await browser.newPage();
   page.on("pageerror", (error) => console.error("[page error]", error));
   page.on("console", (message) => {

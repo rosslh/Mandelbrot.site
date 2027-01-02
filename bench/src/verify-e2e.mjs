@@ -21,7 +21,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import puppeteer from "puppeteer";
+import { launchBrowser, OFFLINE } from "./session.mjs";
+import { parseArgs, path, viewport } from "./args.mjs";
 import { validateCase } from "./normalize.mjs";
 import { startServer } from "./server.mjs";
 
@@ -31,26 +32,6 @@ const QUIET_MS = 2500; // no new tile loads for this long = grid is done
 const PASS_TIMEOUT_MS = 300000;
 
 const EXPECTATIONS = ["structure", "escaped", "interior"];
-
-function parseArgs(argv) {
-  const opts = {
-    dist: resolve(benchDir, "..", "client", "dist"),
-    corpus: join(benchDir, "corpus", "deep-coords.json"),
-    filter: null,
-    viewport: { width: 1200, height: 800 },
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--dist") opts.dist = resolve(argv[++i]);
-    else if (arg === "--corpus") opts.corpus = resolve(argv[++i]);
-    else if (arg === "--filter") opts.filter = argv[++i];
-    else if (arg === "--viewport") {
-      const [w, h] = argv[++i].split("x").map(Number);
-      opts.viewport = { width: w, height: h };
-    } else throw new Error(`Unexpected argument: ${arg}`);
-  }
-  return opts;
-}
 
 function caseUrl(port, benchCase) {
   const params = new URLSearchParams({
@@ -158,7 +139,12 @@ function checkExpectation(expect, pixels) {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = parseArgs({
+    dist: [path, resolve(benchDir, "..", "client", "dist")],
+    corpus: [path, join(benchDir, "corpus", "deep-coords.json")],
+    filter: [String],
+    viewport: [viewport, { width: 1200, height: 800 }],
+  });
   const corpus = JSON.parse(readFileSync(opts.corpus, "utf8"));
   let cases = corpus.cases;
   if (opts.filter) {
@@ -181,18 +167,7 @@ async function main() {
   });
   console.log(`Serving ${opts.dist} on port ${port}`);
 
-  const browser = await puppeteer.launch({
-    args: [
-      // Fail DNS for everything except localhost: no telemetry, no external
-      // fetches, no network noise (see run-e2e.mjs for why page-level
-      // interception cannot do this).
-      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-      "--disable-background-timer-throttling",
-      "--disable-renderer-backgrounding",
-      "--disable-backgrounding-occluded-windows",
-      ...(process.env.CI ? ["--no-sandbox"] : []),
-    ],
-  });
+  const browser = await launchBrowser([OFFLINE]);
   const page = await browser.newPage();
   await page.setViewport({ ...opts.viewport, deviceScaleFactor: 1 });
   await page.evaluateOnNewDocument(TILE_TRACKER);

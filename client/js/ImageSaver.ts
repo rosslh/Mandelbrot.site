@@ -1,6 +1,4 @@
-import { releaseCanvas } from "./device";
-import { deliverFile } from "./fileDelivery";
-import type MandelbrotMap from "./MandelbrotMap";
+import { buildZip, embedTextChunks, encodeNpyFloat32 } from "./binaryFiles";
 import {
   buildShareParams,
   buildShareUrl,
@@ -8,18 +6,15 @@ import {
   isFixedPaletteMethod,
   MandelbrotConfig,
 } from "./config";
+import { imageDataFrom, releaseCanvas } from "./device";
+import { deliverFile, exportFilename } from "./fileDelivery";
+import type MandelbrotMap from "./MandelbrotMap";
+import type { MandelbrotResponse, TileRect } from "./protocol";
+import type { RenderOptions } from "./RegionRenderer";
 import { buildPaletteCdf, measureRender } from "./TileCache";
-import { embedTextChunks } from "./pngMetadata";
-import { buildZip, encodeNpyFloat32 } from "./dataExport";
-import {
-  ColoringOptions,
-  MandelbrotResponse,
-  OptimiseRequest,
-  OptimiseResponse,
-  TileRect,
-} from "./protocol";
 
-type ColumnLayout = { subBounds: TileRect; width: number; xOffset: number };
+// Splits an export into this many vertical columns, rendered in parallel.
+const COLUMNS = 24;
 
 /** How a saved image is colored: "screen" keeps the on-screen mapping, so
  * everything visible keeps its colors and added area continues them; "fit"
@@ -75,11 +70,7 @@ class ImageSaver {
     // render, and both the coloring and the metadata must describe one point
     // in time.
     const onScreen = this.screenMapping();
-    const bounds = this.adjustBoundsForAspectRatio(
-      this.map.mapBoundsInTileSpace,
-      totalWidth,
-      totalHeight,
-    );
+    const bounds = this.exportBounds(totalWidth, totalHeight);
     const mapping =
       colors === "fit"
         ? this.fitMapping(
@@ -87,19 +78,26 @@ class ImageSaver {
             onScreen,
           )
         : onScreen;
-    const imageCanvases = await this.generateImageColumns(
+    const canvas = document.createElement("canvas");
+    canvas.width = totalWidth;
+    canvas.height = totalHeight;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      throw new Error("Could not get canvas context for the image");
+    }
+    // The coloring is passed explicitly, so that every column shares the one
+    // mapping resolved above: the live one can be refit while they render,
+    // which would seam the image where it changed.
+    await this.renderColumns(
       bounds,
       totalWidth,
       totalHeight,
-      coloringOptions(mapping.config, mapping.paletteCdf),
-    );
-    const finalCanvas = this.combineImageColumns(
-      imageCanvases,
-      totalWidth,
-      totalHeight,
+      { coloring: coloringOptions(mapping.config, mapping.paletteCdf) },
+      ({ image }, x, width) =>
+        context.putImageData(imageDataFrom(image, width, totalHeight), x, 0),
     );
     await this.saveCanvasAsImage(
-      finalCanvas,
+      canvas,
       mapping.config,
       optimize,
       onStartOptimizing,
@@ -117,17 +115,14 @@ class ImageSaver {
     const width = Math.max(1, Math.round(totalWidth * scale));
     const height = Math.max(1, Math.round(totalHeight * scale));
     const response = await this.map.regionRenderer.renderRegion(
-      this.adjustBoundsForAspectRatio(
-        this.map.mapBoundsInTileSpace,
-        totalWidth,
-        totalHeight,
-      ),
+      this.exportBounds(totalWidth, totalHeight),
       width,
       height,
-      true,
-      undefined,
-      coloringOptions(this.map.config),
-      this.map.regionRenderer.viewPixelRatio(width, height),
+      {
+        includeValues: true,
+        coloring: coloringOptions(this.map.config),
+        pixelRatio: this.map.regionRenderer.viewPixelRatio(width, height),
+      },
     );
     return { width, height, response };
   }
@@ -149,11 +144,7 @@ class ImageSaver {
       values,
       coloringOptions(config, paletteCdf),
     );
-    return new ImageData(
-      Uint8ClampedArray.from(image),
-      preview.width,
-      preview.height,
-    );
+    return imageDataFrom(image, preview.width, preview.height);
   }
 
   /** The mapping currently on screen: the palette window plus the map's
@@ -207,36 +198,25 @@ class ImageSaver {
   async saveVisibleData(totalWidth: number, totalHeight: number) {
     // Snapshotted for the same reason as the image export above.
     const config = this.map.configSnapshot();
-    const bounds = this.adjustBoundsForAspectRatio(
-      this.map.mapBoundsInTileSpace,
+    const values = new Float32Array(totalWidth * totalHeight);
+    await this.renderColumns(
+      this.exportBounds(totalWidth, totalHeight),
       totalWidth,
       totalHeight,
+      { includeValues: true, includeImage: false },
+      (response, x, width) => {
+        if (!response.values) {
+          throw new Error("Render did not return escape values");
+        }
+        for (let y = 0; y < totalHeight; y++) {
+          values.set(
+            response.values.subarray(y * width, (y + 1) * width),
+            y * totalWidth + x,
+          );
+        }
+      },
     );
 
-    const columns = this.columnLayout(bounds, totalWidth);
-    const pixelRatio = this.map.regionRenderer.viewPixelRatio(
-      totalWidth,
-      totalHeight,
-    );
-    const columnValues = await Promise.all(
-      columns.map((column) =>
-        this.map.regionRenderer.renderValues(
-          column.subBounds,
-          column.width,
-          totalHeight,
-          pixelRatio,
-        ),
-      ),
-    );
-
-    const values = this.stitchColumnValues(
-      columns,
-      columnValues,
-      totalWidth,
-      totalHeight,
-    );
-
-    const npy = encodeNpyFloat32(values, totalHeight, totalWidth);
     const pinned = this.pinnedConfig(config);
     const metadata = {
       software: "Mandelbrot.site",
@@ -251,34 +231,23 @@ class ImageSaver {
         : "Raw escape iteration count; Infinity for interior pixels.",
       layout: "Row-major float32, shape (height, width), indexed as [y][x].",
     };
-    const metadataBytes = new TextEncoder().encode(
-      JSON.stringify(metadata, null, 2),
-    );
-
     const zip = buildZip([
-      { name: "data.npy", data: npy },
-      { name: "metadata.json", data: metadataBytes },
+      {
+        name: "data.npy",
+        data: encodeNpyFloat32(values, totalHeight, totalWidth),
+      },
+      {
+        name: "metadata.json",
+        data: [new TextEncoder().encode(JSON.stringify(metadata, null, 2))],
+      },
     ]);
-
-    const blob = new Blob([zip], { type: "application/zip" });
-
-    // Deep-zoom coordinates can be hundreds of digits; keep filenames sane.
-    const truncate = (value: string) =>
-      value.length > 24 ? value.slice(0, 24) : value;
-
-    deliverFile(
-      blob,
-      `mandelbrot${Date.now()}_r${truncate(config.re)}_im${truncate(
-        config.im,
-      )}_z${config.zoom}_data.zip`,
-    );
+    deliverFile(zip, exportFilename(config, "_data.zip"));
   }
 
-  private adjustBoundsForAspectRatio(
-    bounds: TileRect,
-    totalWidth: number,
-    totalHeight: number,
-  ): TileRect {
+  /** The current view, extended about its center to an export's aspect
+   * ratio. */
+  private exportBounds(totalWidth: number, totalHeight: number): TileRect {
+    const bounds = this.map.mapBoundsInTileSpace;
     const imageAspectRatio = totalWidth / totalHeight;
     const boundsAspectRatio =
       (bounds.xMax - bounds.xMin) / (bounds.yMax - bounds.yMin);
@@ -300,111 +269,38 @@ class ImageSaver {
     return adjustedBounds;
   }
 
-  /** Splits the render into 24 vertical columns for parallelism across the
-   * worker pool. Every column is `columnWidth` wide except the last, which is
-   * clamped so the columns tile the full width exactly (`ceil` can otherwise
-   * overshoot `totalWidth`). Shared by the image and raw-data exports so both
-   * carve up the view identically. */
-  private columnLayout(bounds: TileRect, totalWidth: number): ColumnLayout[] {
-    const numColumns = 24;
-    const columnWidth = Math.ceil(totalWidth / numColumns);
-    const xDiff = bounds.xMax - bounds.xMin;
-
-    const columns: ColumnLayout[] = [];
-    for (let i = 0; i < numColumns; i++) {
-      const xOffset = columnWidth * i;
-      if (xOffset >= totalWidth) {
-        break;
-      }
-      const width = Math.min(columnWidth, totalWidth - xOffset);
-      columns.push({
-        subBounds: {
-          ...bounds,
-          xMin: bounds.xMin + xDiff * (xOffset / totalWidth),
-          xMax: bounds.xMin + xDiff * ((xOffset + width) / totalWidth),
-        },
-        width,
-        xOffset,
-      });
-    }
-
-    return columns;
-  }
-
-  /** Renders the export's columns straight to canvases. The coloring is
-   * passed explicitly, rather than inherited from the map, so every column
-   * shares the one mapping resolved when the export started: the live window
-   * and equalization table can be refit while the columns render, which would
-   * seam the image where the mapping changed. */
-  private generateImageColumns(
+  /** Renders an export in columns, handing each to `onColumn` with its left
+   * edge and width. Every column is as wide as the first except the last, which
+   * makes up the rest of the width. */
+  private async renderColumns(
     bounds: TileRect,
     totalWidth: number,
     totalHeight: number,
-    coloring: ColoringOptions,
-  ): Promise<HTMLCanvasElement[]> {
+    options: RenderOptions,
+    onColumn: (response: MandelbrotResponse, x: number, width: number) => void,
+  ) {
+    const { regionRenderer } = this.map;
+    const columnWidth = Math.ceil(totalWidth / COLUMNS);
+    const xDiff = bounds.xMax - bounds.xMin;
     // The export's resolution relative to the screen, so a distance-estimate
     // export draws the boundary at the on-screen weight (issue #54).
-    const pixelRatio = this.map.regionRenderer.viewPixelRatio(
-      totalWidth,
-      totalHeight,
-    );
-    return Promise.all(
-      this.columnLayout(bounds, totalWidth).map((column) =>
-        this.map.regionRenderer.renderToCanvas(
-          column.subBounds,
-          column.width,
-          totalHeight,
-          coloring,
-          pixelRatio,
-        ),
-      ),
-    );
-  }
+    const pixelRatio = regionRenderer.viewPixelRatio(totalWidth, totalHeight);
 
-  /** Stitches per-column row-major value buffers into one row-major
-   * `totalHeight x totalWidth` array, for the raw-data export. */
-  private stitchColumnValues(
-    columns: ColumnLayout[],
-    columnValues: Float32Array[],
-    totalWidth: number,
-    totalHeight: number,
-  ): Float32Array {
-    const values = new Float32Array(totalWidth * totalHeight);
-    columns.forEach((column, i) => {
-      const columnBuffer = columnValues[i];
-      for (let y = 0; y < totalHeight; y++) {
-        const source = columnBuffer.subarray(
-          y * column.width,
-          (y + 1) * column.width,
-        );
-        values.set(source, y * totalWidth + column.xOffset);
-      }
-    });
-    return values;
-  }
-
-  private combineImageColumns(
-    imageCanvases: HTMLCanvasElement[],
-    totalWidth: number,
-    totalHeight: number,
-  ): HTMLCanvasElement {
-    const finalCanvas = document.createElement("canvas");
-    finalCanvas.width = totalWidth;
-    finalCanvas.height = totalHeight;
-    const ctx = finalCanvas.getContext("2d");
-
-    if (!ctx) {
-      throw new Error("Could not get canvas context for combining columns");
+    const columns: Promise<void>[] = [];
+    for (let x = 0; x < totalWidth; x += columnWidth) {
+      const width = Math.min(columnWidth, totalWidth - x);
+      const column = {
+        ...bounds,
+        xMin: bounds.xMin + xDiff * (x / totalWidth),
+        xMax: bounds.xMin + xDiff * ((x + width) / totalWidth),
+      };
+      columns.push(
+        regionRenderer
+          .renderRegion(column, width, totalHeight, { ...options, pixelRatio })
+          .then((response) => onColumn(response, x, width)),
+      );
     }
-
-    let xOffset = 0;
-    imageCanvases.forEach((canvas) => {
-      ctx.drawImage(canvas, xOffset, 0);
-      xOffset += canvas.width;
-      releaseCanvas(canvas);
-    });
-
-    return finalCanvas;
+    await Promise.all(columns);
   }
 
   /** The config with its palette window pinned for serialization. Under
@@ -429,7 +325,7 @@ class ImageSaver {
   private embedViewMetadata(
     pngBuffer: ArrayBuffer,
     config: MandelbrotConfig,
-  ): ArrayBuffer {
+  ): Blob {
     const pinned = this.pinnedConfig(config);
     return embedTextChunks(pngBuffer, [
       { keyword: "Software", text: "Mandelbrot.site" },
@@ -454,35 +350,18 @@ class ImageSaver {
     if (!png) {
       throw new Error("The browser could not encode an image this large.");
     }
-    const rawPngBuffer = this.embedViewMetadata(
-      await png.arrayBuffer(),
-      config,
-    );
-
-    let finalBuffer = rawPngBuffer;
-
+    let file = this.embedViewMetadata(await png.arrayBuffer(), config);
     if (optimize) {
       onStartOptimizing?.();
-      const optimiseRequest: OptimiseRequest = {
+      const optimized = await this.map.regionRenderer.run({
         type: "optimise",
-        payload: { buffer: rawPngBuffer },
-      };
-      finalBuffer = (await this.map.pool.queue((worker) =>
-        worker(optimiseRequest),
-      )) as OptimiseResponse;
+        payload: { buffer: await file.arrayBuffer() },
+      });
+      file = new Blob([optimized]);
     }
-
-    const blob = new Blob([finalBuffer], { type: "image/png" });
-
-    // Deep-zoom coordinates can be hundreds of digits; keep filenames sane.
-    const truncate = (value: string) =>
-      value.length > 24 ? value.slice(0, 24) : value;
-
     deliverFile(
-      blob,
-      `mandelbrot${Date.now()}_r${truncate(config.re)}_im${truncate(
-        config.im,
-      )}_z${config.zoom}.png`,
+      new Blob([file], { type: "image/png" }),
+      exportFilename(config, ".png"),
     );
   }
 }

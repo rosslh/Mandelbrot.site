@@ -7,12 +7,13 @@
 // coordinates of the same linspace grid, ample precision) and reports each
 // side's signed error against that truth on pixels all three call escapers.
 //
-//   node src/gpu-truth.mjs --module /bench/page/gpu-perturb.js
-//     (--case <corpus id> | --view re,im,zoom,iterations) [--samples 400]
+//   node src/gpu-truth.mjs (--case <corpus id> | --view re,im,zoom,iterations)
+//     [--samples 400] [--module <url of a prototype kernel>]
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "./args.mjs";
 import { loadMathsInPage } from "./maths.mjs";
 import { caseToWasmArgs } from "./normalize.mjs";
 import { startSession } from "./session.mjs";
@@ -20,30 +21,16 @@ import { readAnchor } from "./reference.mjs";
 
 const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-function parseArgs(argv) {
-  const opts = {
-    module: "/client/js/gpu.js",
-    case: null,
-    view: null,
-    samples: 400,
-    variant: null,
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--module") opts.module = argv[++i];
-    else if (arg === "--case") opts.case = argv[++i];
-    else if (arg === "--view") opts.view = argv[++i];
-    else if (arg === "--samples") opts.samples = Number(argv[++i]);
+async function main() {
+  const opts = parseArgs({
+    module: [String, "/client/js/gpu.js"],
+    case: [String],
+    view: [String],
+    samples: [Number, 400],
     // A wasm variant to judge in the anchor's place (default: the pinned
     // anchor), e.g. a current build at depths the anchor's code predates.
-    else if (arg === "--variant") opts.variant = argv[++i];
-    else throw new Error(`Unexpected argument: ${arg}`);
-  }
-  return opts;
-}
-
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+    variant: [String],
+  });
   const corpus = JSON.parse(
     readFileSync(join(benchDir, "corpus", "corpus.json"), "utf8"),
   );

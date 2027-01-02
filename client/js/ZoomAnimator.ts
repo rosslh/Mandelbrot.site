@@ -1,4 +1,4 @@
-import { deliverFile } from "./fileDelivery";
+import { deliverFile, exportFilename } from "./fileDelivery";
 import type MandelbrotMap from "./MandelbrotMap";
 import {
   buildPaletteCdf,
@@ -262,10 +262,11 @@ class ZoomAnimator {
     let measuredSamples = 0;
     const measure = async (rect: TileRect, longSide: number) => {
       const { width, height } = sampleSize(spec, longSide);
-      const response = await this.map.regionRenderer.measureRegion(
+      const response = await this.map.regionRenderer.renderRegion(
         rect,
         width,
         height,
+        { includeValues: true, includeImage: false },
       );
       measuredSamples += width * height;
       onProgress({
@@ -363,7 +364,7 @@ class ZoomAnimator {
       await Promise.allSettled([rendering, encoding]);
       await rendering;
       const { blob, extension } = await encoding;
-      deliverFile(blob, this.buildFilename(extension, config));
+      deliverFile(blob, exportFilename(config, `_zoom.${extension}`));
     } finally {
       frames.close();
     }
@@ -615,17 +616,6 @@ class ZoomAnimator {
       Float64Array.from(anchors.flat()),
       rects.length,
     );
-  }
-
-  private buildFilename(extension: string, config: MandelbrotConfig): string {
-    // Deep-zoom coordinates can be hundreds of digits; keep filenames sane,
-    // matching the image export's truncation.
-    const truncate = (value: string) =>
-      value.length > 24 ? value.slice(0, 24) : value;
-    const { re, im, zoom } = config;
-    return `mandelbrot${Date.now()}_r${truncate(re)}_im${truncate(
-      im,
-    )}_z${zoom}_zoom.${extension}`;
   }
 }
 

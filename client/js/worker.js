@@ -69,19 +69,20 @@ loadWasm()
       imageHeight: 64,
     });
 
-    // The general-exponent perturbation kernel is a separate wasm function
-    // (one instantiation shared by all exponents != 2), so the init warmup
-    // above never tiers it up and deep multibrot tiles would run it at
-    // Liftoff speed (measured: only -8% instead of -45% end-to-end on the
-    // e52 view, bench/LOG.md 2026-07-08). The pool requests this extra
-    // warmup at spawn only when the current view uses power != 2, so
-    // ordinary loads pay nothing (the unconditional version cost every
-    // light page load ~70 ms). Two tiny low-budget renders of a deep
-    // exponent-52 boundary view (5% interior, escapers mean ~140
-    // iterations, so the border check fails fast and every pixel streams
-    // through the kernel) consume the tier-up budget.
-    const warmupGeneralKernel = () =>
-      warmupRender("general-kernel", {
+    // The views that warm up the kernels a starting view may need.
+    const warmupViews = {
+      // The general-exponent perturbation kernel is a separate wasm function
+      // (one instantiation shared by all exponents != 2), so the init warmup
+      // above never tiers it up and deep multibrot tiles would run it at
+      // Liftoff speed (measured: only -8% instead of -45% end-to-end on the
+      // e52 view, bench/LOG.md 2026-07-08). The pool requests this extra
+      // warmup at spawn only when the current view uses power != 2, so
+      // ordinary loads pay nothing (the unconditional version cost every
+      // light page load ~70 ms). Two tiny low-budget renders of a deep
+      // exponent-52 boundary view (5% interior, escapers mean ~140
+      // iterations, so the border check fails fast and every pixel streams
+      // through the kernel) consume the tier-up budget.
+      general: {
         originRe: "-0.561760682385648",
         originIm: "-0.7341970302369814",
         bounds: { xMin: 2621, xMax: 2622, yMin: 2621, yMax: 2622, zoom: 12 },
@@ -90,21 +91,20 @@ loadWasm()
         power: 52,
         imageWidth: 32,
         imageHeight: 32,
-      });
+      },
 
-    // The direct-tier general-exponent stream kernel (exponent != 2,
-    // effective zoom < 47) is yet another separate wasm function — distinct
-    // from both the quadratic kernel the init warmup tiers and the deep
-    // general perturbation kernel above — so direct multibrot first tiles
-    // would render at Liftoff speed for their entire duration (the stream
-    // kernel is one call per wave). The pool requests this warmup at spawn
-    // only when the current view uses power != 2 at direct depth.
-    // Boundary-rich view just past the degree-6 multibrot cusp (~82%
-    // escapers at ~27 iterations mean, probed 2026-07-10), 128px for
-    // execution volume; the kernel instantiation is shared by all
-    // exponents != 2, so warming with exponent 6 covers every multibrot.
-    const warmupGeneralDirectKernel = () =>
-      warmupRender("direct-general kernel", {
+      // The direct-tier general-exponent stream kernel (exponent != 2,
+      // effective zoom < 47) is yet another separate wasm function — distinct
+      // from both the quadratic kernel the init warmup tiers and the deep
+      // general perturbation kernel above — so direct multibrot first tiles
+      // would render at Liftoff speed for their entire duration (the stream
+      // kernel is one call per wave). The pool requests this warmup at spawn
+      // only when the current view uses power != 2 at direct depth.
+      // Boundary-rich view just past the degree-6 multibrot cusp (~82%
+      // escapers at ~27 iterations mean, probed 2026-07-10), 128px for
+      // execution volume; the kernel instantiation is shared by all
+      // exponents != 2, so warming with exponent 6 covers every multibrot.
+      generalDirect: {
         originRe: "0.5975",
         originIm: "0",
         bounds: { xMin: 655, xMax: 656, yMin: 655, yMax: 656, zoom: 10 },
@@ -113,23 +113,22 @@ loadWasm()
         power: 6,
         imageWidth: 128,
         imageHeight: 128,
-      });
+      },
 
-    // The perturbation-f64 stream kernel (exponent 2, effective zoom >= 47)
-    // is also a separate wasm function from the direct loop the init warmup
-    // exercises, so deep-zoom first tiles run it at Liftoff speed: an
-    // execution-volume probe measured heavy pf64 loads 10-16% slower end to
-    // end without extra spawn warmup (bench/LOG.md 2026-07-08). The pool
-    // requests this warmup at spawn only when the initial view is already at
-    // deep-zoom depth, so shallow loads pay nothing. Boundary-rich dendrite
-    // tile (0% interior, escapers mean ~40 iterations, so nothing
-    // short-circuits and lanes refill constantly); 256px at ~2.6M iterations
-    // per render gives the kernel enough execution volume to tier up, and
-    // the 2000-step arbitrary-precision reference orbit warms the dashu code
-    // that deep views run cold per worker. ~30/~16 ms per render
-    // (Liftoff/tiered), only on loads that take seconds anyway.
-    const warmupDeepKernel = () =>
-      warmupRender("deep-zoom kernel", {
+      // The perturbation-f64 stream kernel (exponent 2, effective zoom >= 47)
+      // is also a separate wasm function from the direct loop the init warmup
+      // exercises, so deep-zoom first tiles run it at Liftoff speed: an
+      // execution-volume probe measured heavy pf64 loads 10-16% slower end to
+      // end without extra spawn warmup (bench/LOG.md 2026-07-08). The pool
+      // requests this warmup at spawn only when the initial view is already at
+      // deep-zoom depth, so shallow loads pay nothing. Boundary-rich dendrite
+      // tile (0% interior, escapers mean ~40 iterations, so nothing
+      // short-circuits and lanes refill constantly); 256px at ~2.6M iterations
+      // per render gives the kernel enough execution volume to tier up, and
+      // the 2000-step arbitrary-precision reference orbit warms the dashu code
+      // that deep views run cold per worker. ~30/~16 ms per render
+      // (Liftoff/tiered), only on loads that take seconds anyway.
+      deep: {
         originRe: "0",
         originIm: "1",
         bounds: { xMin: 2621, xMax: 2622, yMin: 2621, yMax: 2622, zoom: 12 },
@@ -138,20 +137,19 @@ loadWasm()
         power: 2,
         imageWidth: 256,
         imageHeight: 256,
-      });
+      },
 
-    // The hybrid float-exp stream kernel (exponent 2, effective zoom >= 250)
-    // is yet another separate wasm function, so float-exp first tiles would
-    // run it at Liftoff speed (the stream kernel is one call per tile, so
-    // tier-up never lands mid-tile; see bench/LOG.md 2026-07-08 on the
-    // general kernel). The pool requests this warmup at spawn only when the
-    // initial view is already at float-exp depth. Same boundary-rich
-    // dendrite tile as the deep-zoom warmup but at effective zoom 260, where
-    // pixel deltas promote to the kernel's f64 phase immediately; the
-    // reference orbit also warms the higher-precision dashu path float-exp
-    // views pay per worker.
-    const warmupFloatExpKernel = () =>
-      warmupRender("float-exp kernel", {
+      // The hybrid float-exp stream kernel (exponent 2, effective zoom >= 250)
+      // is yet another separate wasm function, so float-exp first tiles would
+      // run it at Liftoff speed (the stream kernel is one call per tile, so
+      // tier-up never lands mid-tile; see bench/LOG.md 2026-07-08 on the
+      // general kernel). The pool requests this warmup at spawn only when the
+      // initial view is already at float-exp depth. Same boundary-rich
+      // dendrite tile as the deep-zoom warmup but at effective zoom 260, where
+      // pixel deltas promote to the kernel's f64 phase immediately; the
+      // reference orbit also warms the higher-precision dashu path float-exp
+      // views pay per worker.
+      floatExp: {
         originRe: "0",
         originIm: "1",
         bounds: { xMin: 2621, xMax: 2622, yMin: 2621, yMax: 2622, zoom: 12 },
@@ -160,7 +158,8 @@ loadWasm()
         power: 2,
         imageWidth: 128,
         imageHeight: 128,
-      });
+      },
+    };
 
     // The GPU renderer (gpu.js), started by the first tile that asks for it
     // and started again if its device was lost since.
@@ -225,26 +224,6 @@ loadWasm()
       );
     };
 
-    const recolorTile = (params) =>
-      wasm.recolor_tile(params.values, params.coloring);
-
-    // Exterior distance estimate for a single point (issue #42): a dedicated
-    // scalar loop in wasm that tracks the orbit derivative, far cheaper than a
-    // one-pixel render. Returns complex-plane units, negative when the point
-    // is inside the set.
-    const distanceEstimate = (params) =>
-      wasm.distance_estimate_at_point(params);
-
-    // Period of the attracting cycle for a single in-set point (issue #39):
-    // settles the orbit onto its cycle, then measures the cycle length.
-    // Returns 0 when the point is not in the set (or no cycle is resolved).
-    const period = (params) => wasm.period_at_point(params);
-
-    // Exact center (nucleus) of the minibrot around a clicked point, found
-    // by Newton's method in arbitrary precision. Returns { re, im, period }
-    // or null when no minibrot center lies within the view.
-    const minibrotNucleus = (params) => wasm.find_minibrot_nucleus(params);
-
     const optimiseImage = async (payload) => {
       await ensureOxipngInitialized();
       const result = optimiseST(
@@ -267,23 +246,24 @@ loadWasm()
         case "julia":
           return getJulia(request.payload);
         case "distanceEstimate":
-          return distanceEstimate(request.payload);
+          // A dedicated scalar loop that tracks the orbit derivative, far
+          // cheaper than a one-pixel render (issue #42).
+          return wasm.distance_estimate_at_point(request.payload);
         case "period":
-          return period(request.payload);
+          // Settles the orbit onto its cycle, then measures it (issue #39).
+          return wasm.period_at_point(request.payload);
         case "minibrotNucleus":
-          return minibrotNucleus(request.payload);
+          // Newton's method in arbitrary precision.
+          return wasm.find_minibrot_nucleus(request.payload);
         case "recolor":
-          return recolorTile(request.payload);
+          return wasm.recolor_tile(
+            request.payload.values,
+            request.payload.coloring,
+          );
         case "optimise":
           return await optimiseImage(request.payload);
-        case "warmupGeneral":
-          return warmupGeneralKernel();
-        case "warmupGeneralDirect":
-          return warmupGeneralDirectKernel();
-        case "warmupDeep":
-          return warmupDeepKernel();
-        case "warmupFloatExp":
-          return warmupFloatExpKernel();
+        case "warmup":
+          return warmupRender(request.kernel, warmupViews[request.kernel]);
         default:
           throw new Error(`Unknown worker request type: ${request.type}`);
       }

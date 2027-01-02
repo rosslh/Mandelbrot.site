@@ -165,3 +165,31 @@ export function validateCase(benchCase) {
   }
   return problems;
 }
+
+// The on-screen tile size (client/js/MandelbrotLayer.ts tileSize).
+const LAYOUT_TILE_PX = 200;
+
+// The view is centered on the origin point, whose fractional tile coordinate
+// at tile_zoom is 0.64 * 2^tile_zoom on both axes (see the
+// get_mandelbrot_image_precise docs). Leaflet creates every tile whose 200px
+// square intersects the viewport rectangle around that center, and queues
+// them sorted by distance from the center — replicate that order, since it
+// affects how tiles pack onto the pool.
+export function visibleTiles(tileZoom, viewport) {
+  const center = 0.64 * 2 ** tileZoom;
+  const halfX = viewport.width / (2 * LAYOUT_TILE_PX);
+  const halfY = viewport.height / (2 * LAYOUT_TILE_PX);
+  const tiles = [];
+  for (let y = Math.floor(center - halfY); y <= Math.floor(center + halfY); y++) {
+    for (let x = Math.floor(center - halfX); x <= Math.floor(center + halfX); x++) {
+      tiles.push({ x, y });
+    }
+  }
+  tiles.sort(
+    (a, b) =>
+      (a.x + 0.5 - center) ** 2 +
+      (a.y + 0.5 - center) ** 2 -
+      ((b.x + 0.5 - center) ** 2 + (b.y + 0.5 - center) ** 2),
+  );
+  return tiles;
+}

@@ -29,9 +29,8 @@
 // --holdout.
 //
 // --module swaps the lane module for another with the same interface
-// (createGpuLane, gpuLimit), served from the repo root: a bench-only
-// prototype kernel such as /bench/page/gpu-perturb.js is checked the same way
-// the shipped lane is. --lane-options passes a JSON object to the module's
+// (createGpuLane, gpuLimit), served from the repo root, so a
+// bench-only prototype kernel is checked the same way the shipped lane is. --lane-options passes a JSON object to the module's
 // createGpuLane (e.g. '{"mariani":[20],"leafPeriodicity":0}').
 //
 // --far K moves each case's view origin K tiles left and up of the tile
@@ -45,6 +44,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs, path } from "./args.mjs";
 import { isHardwareWebGPU, probeGpu } from "./gpu-probe.mjs";
 import {
   candidateKeyFor,
@@ -66,51 +66,6 @@ import { startSession } from "./session.mjs";
 
 const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-function parseArgs(argv) {
-  const opts = {
-    corpus: join(benchDir, "corpus", "corpus.json"),
-    filter: null,
-    force: false,
-    json: null,
-    holdout: 0,
-    seed: new Date().toISOString().slice(0, 10),
-    module: "/client/js/gpu.js",
-    laneOptions: {},
-    minZoom: 0,
-    maxZoom: 31,
-    reference: "auto",
-    far: 0,
-    variant: "baseline",
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--corpus") opts.corpus = resolve(argv[++i]);
-    else if (arg === "--filter") opts.filter = argv[++i];
-    else if (arg === "--force") opts.force = true;
-    else if (arg === "--json") opts.json = resolve(argv[++i]);
-    else if (arg === "--holdout") opts.holdout = Number(argv[++i]);
-    else if (arg === "--seed") opts.seed = argv[++i];
-    else if (arg === "--module") opts.module = argv[++i];
-    else if (arg === "--lane-options") opts.laneOptions = JSON.parse(argv[++i]);
-    else if (arg === "--min-zoom") {
-      opts.minZoom = Number(argv[++i]);
-      opts.minZoomSet = true;
-    } else if (arg === "--max-zoom") {
-      opts.maxZoom = Number(argv[++i]);
-      opts.maxZoomSet = true;
-    } else if (arg === "--reference") opts.reference = argv[++i];
-    else if (arg === "--variant") opts.variant = argv[++i];
-    else if (arg === "--far") {
-      opts.far = Number(argv[++i]);
-      if (!Number.isInteger(opts.far) || opts.far < 0)
-        throw new Error("--far must be a non-negative integer");
-    } else throw new Error(`Unexpected argument: ${arg}`);
-  }
-  if (!REFERENCES.includes(opts.reference))
-    throw new Error(`--reference must be one of ${REFERENCES.join(", ")}`);
-  return opts;
-}
-
 // Seeded shuffle (mulberry32 over an FNV-hashed seed) of the export's
 // exponent-2 views; the lane's coverage check happens per case later, so
 // this over-samples shallow-enough views and keeps the first N.
@@ -130,8 +85,8 @@ function holdoutCases(opts, corpusCases) {
   const pool = candidates.filter(
     (c) =>
       c.exponent === 2 &&
-      c.zoom >= opts.minZoom &&
-      c.zoom <= opts.maxZoom &&
+      c.zoom >= (opts.minZoom ?? 0) &&
+      c.zoom <= (opts.maxZoom ?? 31) &&
       !corpusKeys.has(c.key),
   );
   let state = parseInt(fnv1a(`gpu-${opts.seed}`), 16) >>> 0;
@@ -178,14 +133,34 @@ function gpuPayload(payload) {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = parseArgs({
+    corpus: [path, join(benchDir, "corpus", "corpus.json")],
+    filter: [String],
+    force: [Boolean, false],
+    json: [path],
+    holdout: [Number, 0],
+    seed: [String, new Date().toISOString().slice(0, 10)],
+    module: [String, "/client/js/gpu.js"],
+    laneOptions: [JSON.parse, {}],
+    minZoom: [Number],
+    maxZoom: [Number],
+    reference: [String, "auto"],
+    far: [Number, 0],
+    variant: [String, "baseline"],
+  });
+  if (!Number.isInteger(opts.far) || opts.far < 0) {
+    throw new Error("--far must be a non-negative integer");
+  }
+  if (!REFERENCES.includes(opts.reference)) {
+    throw new Error(`--reference must be one of ${REFERENCES.join(", ")}`);
+  }
   const corpus = JSON.parse(readFileSync(opts.corpus, "utf8"));
   let cases = corpus.cases;
   if (opts.holdout > 0) cases = holdoutCases(opts, corpus.cases);
-  else if (opts.minZoomSet || opts.maxZoomSet) {
-    // The holdout's default max (31) does not apply to the corpus.
-    const max = opts.maxZoomSet ? opts.maxZoom : Infinity;
-    cases = cases.filter((c) => c.zoom >= opts.minZoom && c.zoom <= max);
+  else {
+    cases = cases.filter(
+      (c) => c.zoom >= (opts.minZoom ?? 0) && c.zoom <= (opts.maxZoom ?? Infinity),
+    );
   }
   if (opts.filter) cases = cases.filter((c) => c.id.includes(opts.filter));
 

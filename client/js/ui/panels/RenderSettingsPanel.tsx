@@ -1,24 +1,13 @@
 import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import {
-  CheckboxSpec,
-  NumberSpec,
-  isSupersampled,
-  SelectSpec,
-  supersamplingFactorForSetting,
-} from "../../config";
-import {
-  adjustIterations,
-  commitSelectSetting,
-  resetSpec,
-  settingSpec,
-} from "../../state/settingsController";
+import { isSupersampled, supersamplingFactorForSetting } from "../../config";
+import { adjustIterations } from "../../state/settingsController";
 import { displayDensity } from "../../state/displayDensity";
 import { isGpuAvailable } from "../../state/gpuPreference";
 import { tierLegendEntries } from "../../tierOverlay";
 import { useApp } from "../AppContext";
 import { SettingCheckbox, SettingNumberInput, SettingSelect } from "../inputs";
-import { Panel, ResetButton } from "./Panel";
+import { Panel } from "./Panel";
 
 // The full set of supersampling rungs; visibility, order and labels are
 // derived per devicePixelRatio below.
@@ -86,20 +75,11 @@ function resolutionGroups(selected: string): ResolutionGroup[] {
  * the devicePixelRatio changes (browser zoom, monitor moves). */
 function ResolutionSelect(): JSX.Element {
   const { map } = useApp();
-  const spec = settingSpec<SelectSpec>("supersampling");
   void displayDensity().value;
   const selected = String(map.store.signals.supersampling.value);
 
   return (
-    <select
-      id="supersampling"
-      name="supersampling"
-      required
-      value={selected}
-      onChange={(event) =>
-        commitSelectSetting(map, spec, event.currentTarget.value)
-      }
-    >
+    <SettingSelect setting="supersampling" required>
       {resolutionGroups(selected).map(({ label: groupLabel, options }) => (
         <optgroup key={groupLabel} label={groupLabel}>
           {options.map(({ value, label }) => (
@@ -109,7 +89,7 @@ function ResolutionSelect(): JSX.Element {
           ))}
         </optgroup>
       ))}
-    </select>
+    </SettingSelect>
   );
 }
 
@@ -123,12 +103,7 @@ function UpscalingSetting(): JSX.Element | null {
     return null;
   }
 
-  return (
-    <div class="checkbox-wrapper">
-      <SettingCheckbox spec={settingSpec<CheckboxSpec>("smoothUpscaling")} />
-      <label for="smoothUpscaling">Smooth upscaling</label>
-    </div>
-  );
+  return <SettingCheckbox setting="smoothUpscaling" label="Smooth upscaling" />;
 }
 
 /** The renderer setting, with what it is doing about the current view (see
@@ -149,7 +124,7 @@ function RendererSetting(): JSX.Element | null {
     <div>
       <div class="input-wrapper">
         <label for="renderer">Renderer</label>
-        <SettingSelect spec={settingSpec<SelectSpec>("renderer")}>
+        <SettingSelect setting="renderer">
           <option value="auto">Auto</option>
           <option value="cpu">CPU</option>
           <option value="gpu">GPU</option>
@@ -182,33 +157,20 @@ function TierLegend(): JSX.Element {
 
 export function RenderSettingsPanel(): JSX.Element {
   const { map } = useApp();
-  const maxIterationsSpec = settingSpec<NumberSpec>("maxIterations");
-  const powerSpec = settingSpec<NumberSpec>("power");
   // The precision-tier overlay is a rendering diagnostic; only expose its
   // control in dev builds. The config default is off and the setting has no
   // share-URL parameter, so omitting the checkbox removes the feature.
   const showTierOverlayControl = process.env.NODE_ENV !== "production";
 
   return (
-    <Panel
-      id="renderSettings"
-      summary={
-        <>
-          <span>Render settings</span>
-          <ResetButton
-            spec={resetSpec("resetRender")}
-            title="Reset render settings"
-          />
-        </>
-      }
-    >
+    <Panel id="renderSettings" title="Render settings" reset="resetRender">
       <div class="input-wrapper align-start">
         <label for="maxIterations" class="label-with-subtitle">
           <span>Max iterations</span>
           <span class="secondary">Detail level</span>
         </label>
         <div class="input-stack">
-          <SettingNumberInput spec={maxIterationsSpec} />
+          <SettingNumberInput setting="maxIterations" />
           <button
             type="button"
             id="maxIterationsMul2"
@@ -232,7 +194,7 @@ export function RenderSettingsPanel(): JSX.Element {
           <span>Power</span>
           <span class="secondary">Multibrot order</span>
         </label>
-        <SettingNumberInput spec={powerSpec} />
+        <SettingNumberInput setting="power" />
       </div>
       <div class="input-wrapper">
         <label for="supersampling">Resolution</label>
@@ -241,14 +203,14 @@ export function RenderSettingsPanel(): JSX.Element {
       <UpscalingSetting />
       <RendererSetting />
       {showTierOverlayControl && (
-        <div class="checkbox-wrapper">
-          <SettingCheckbox
-            spec={settingSpec<CheckboxSpec>("showTierOverlay")}
-          />
-          <label for="showTierOverlay">
-            Precision overlay <span class="secondary">(Diagnostic)</span>
-          </label>
-        </div>
+        <SettingCheckbox
+          setting="showTierOverlay"
+          label={
+            <>
+              Precision overlay <span class="secondary">(Diagnostic)</span>
+            </>
+          }
+        />
       )}
       <TierLegend />
     </Panel>

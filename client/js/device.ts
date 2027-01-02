@@ -91,6 +91,15 @@ export function canDrawCanvas(width: number, height: number): boolean {
   }
 }
 
+/** An image from the RGBA bytes a worker returned. */
+export function imageDataFrom(
+  bytes: Uint8Array,
+  width: number,
+  height: number,
+): ImageData {
+  return new ImageData(Uint8ClampedArray.from(bytes), width, height);
+}
+
 /** Frees a canvas's memory now rather than at garbage collection: iOS caps
  * the total held by all canvases. */
 export function releaseCanvas(canvas: HTMLCanvasElement) {

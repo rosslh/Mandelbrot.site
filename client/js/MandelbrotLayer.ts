@@ -3,12 +3,12 @@ import * as L from "leaflet";
 import type MandelbrotMap from "./MandelbrotMap";
 import {
   MandelbrotResponse,
-  RecolorResponse,
   TileRect,
   TaskThread,
   TileRenderPayload,
 } from "./protocol";
 import { coloringOptions, supersamplingFactor } from "./config";
+import { imageDataFrom } from "./device";
 import { drawTierOverlay } from "./tierOverlay";
 import { isGpuAvailable } from "./state/gpuPreference";
 
@@ -52,7 +52,6 @@ type TileGenerationTask = {
 };
 
 class MandelbrotLayer extends L.GridLayer {
-  tileSize: number;
   _map: MandelbrotMap;
   tilesToGenerate: TileGenerationTask[] = [];
   private initialBatchFlushScheduled = false;
@@ -120,15 +119,6 @@ class MandelbrotLayer extends L.GridLayer {
     }
   }
 
-  refresh() {
-    let currentMap: MandelbrotMap | null = null;
-    if (this._map) {
-      currentMap = this._map as MandelbrotMap;
-      this.removeFrom(this._map);
-    }
-    this.addTo(currentMap);
-  }
-
   private getTileRect(tilePosition: L.Coords): TileRect {
     return {
       xMin: tilePosition.x,
@@ -150,17 +140,12 @@ class MandelbrotLayer extends L.GridLayer {
   /** The render request for an on-screen tile, with the live settings. */
   buildTilePayload(bounds: TileRect): TileRenderPayload {
     const size = this.scaledTileSize();
-    return this._map.regionRenderer.buildPayload(
-      bounds,
-      size,
-      size,
-      true,
-      undefined,
-      undefined,
+    return this._map.regionRenderer.buildPayload(bounds, size, size, {
+      includeValues: true,
       // Supersampled tiles draw the distance-estimate boundary at the
       // layout-size tile's weight (issue #54).
-      size / this.getTileSize().x,
-    );
+      pixelRatio: size / this.getTileSize().x,
+    });
   }
 
   /** Renders a tile on the GPU if the settings ask for it and the device has
@@ -255,7 +240,7 @@ class MandelbrotLayer extends L.GridLayer {
           image = (await workerTask({
             type: "recolor",
             payload: { values: response.values, coloring: currentColoring },
-          })) as RecolorResponse;
+          })) as Uint8Array;
         } catch {
           // The pool was terminated by a full re-render, which replaces
           // this tile anyway; paint what we have so the tile still loads.
@@ -264,12 +249,11 @@ class MandelbrotLayer extends L.GridLayer {
         paintedColoring = currentKey;
       }
 
-      const imageData = new ImageData(
-        Uint8ClampedArray.from(image),
-        scaledTileSize,
-        scaledTileSize,
+      context.putImageData(
+        imageDataFrom(image, scaledTileSize, scaledTileSize),
+        0,
+        0,
       );
-      context.putImageData(imageData, 0, 0);
       canvas.dataset.lane = response.lane;
       // Diagnostics: tint the tile by the precision tier that rendered it
       // (issue #50). Drawn on top of the pixels; a later toggle repaints from

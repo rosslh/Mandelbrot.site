@@ -79,7 +79,7 @@ export function NavigatorPanel(): JSX.Element {
   });
 
   return (
-    <Panel id="juliaSet" summary={<span>Navigator</span>}>
+    <Panel id="juliaSet" title="Navigator">
       <SegmentedChoice
         name="navigatorViewMode"
         label="Navigator view"

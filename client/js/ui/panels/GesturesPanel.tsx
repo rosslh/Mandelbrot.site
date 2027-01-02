@@ -5,7 +5,7 @@ import { Panel } from "./Panel";
  * touchscreen. */
 export function GesturesPanel(): JSX.Element {
   return (
-    <Panel id="gestures" summary={<span>Gestures</span>}>
+    <Panel id="gestures" title="Gestures">
       <dl>
         <dt>Pinch</dt>
         <dd>Zoom in or out</dd>

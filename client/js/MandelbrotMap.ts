@@ -17,16 +17,16 @@ import {
   isSupersampled,
   MandelbrotConfig,
 } from "./config";
+import { imageDataFrom } from "./device";
 import { ConfigStore } from "./state/configStore";
 import { displayDensity } from "./state/displayDensity";
 import {
   CalculateRequest,
   PointLocation,
-  RecolorResponse,
   TaskThread,
   TileRect,
   TileRenderPayload,
-  WorkerRequest,
+  WarmupKernel,
 } from "./protocol";
 import { loadMaths, maths } from "./maths";
 import { drawTierOverlay } from "./tierOverlay";
@@ -89,7 +89,6 @@ type TileRepaint = { tile: CachedTile; imageData: ImageData };
 
 class MandelbrotMap extends L.Map {
   mandelbrotLayer: MandelbrotLayer;
-  mapId: string;
   store: ConfigStore;
   initialConfig: Readonly<MandelbrotConfig>;
   config: MandelbrotConfig;
@@ -175,7 +174,7 @@ class MandelbrotMap extends L.Map {
       center: [0, 0],
     });
 
-    this.ready = this.initializeMap(htmlId, store);
+    this.ready = this.initializeMap(store);
   }
 
   get zoomOffset(): number {
@@ -186,8 +185,7 @@ class MandelbrotMap extends L.Map {
     this.zoomOffsetSignal.value = value;
   }
 
-  private async initializeMap(htmlId: string, store: ConfigStore) {
-    this.mapId = htmlId;
+  private async initializeMap(store: ConfigStore) {
     this.store = store;
     this.initialConfig = store.initial;
     // The store's facade over the settings signals; every existing
@@ -599,26 +597,14 @@ class MandelbrotMap extends L.Map {
     // one by one as their worker results land.
     const repaints = await Promise.all(
       tiles.map(async (tile): Promise<TileRepaint | null> => {
-        const request: WorkerRequest = {
-          type: "recolor",
-          payload: {
-            values: tile.values,
-            coloring: coloringOptions(this.config, this.paletteCdf),
-          },
-        };
-
         try {
-          const image = (await this.pool.queue((worker) =>
-            worker(request),
-          )) as RecolorResponse;
-
+          const image = await this.regionRenderer.recolor(
+            tile.values,
+            coloringOptions(this.config, this.paletteCdf),
+          );
           return {
             tile,
-            imageData: new ImageData(
-              Uint8ClampedArray.from(image),
-              tile.width,
-              tile.height,
-            ),
+            imageData: imageDataFrom(image, tile.width, tile.height),
           };
         } catch {
           // The pool was terminated by a full re-render, which repaints
@@ -1082,29 +1068,22 @@ class MandelbrotMap extends L.Map {
       await this.pool.terminate(true);
     }
     const { Worker, spawn } = await import("threads");
-    // Multibrot views run separate wasm kernels that the worker's init
-    // warmup does not tier up; warm the one matching the view's depth during
-    // spawn (before the pool hands the worker any tile) so multibrot tiles
-    // never render under Liftoff. Direct-depth multibrot views render every
-    // tile through the direct general stream kernel and deep ones through
-    // the general perturbation kernel, so the two warmups are exclusive.
-    // Power-2 loads skip both entirely (see worker.js).
+    // Views beyond the power-2 direct kernel, which every worker warms up, run
+    // separate wasm kernels: one for each precision tier, and multibrot
+    // versions of the first two. Warm the one the view starts on before the
+    // pool hands the worker any tile, so tiles never render under Liftoff
+    // (see worker.js). Views that later zoom past a threshold tier their
+    // kernel up naturally over their first few tiles.
     const isMultibrot = Boolean(this.config?.power && this.config.power !== 2);
     const initialZoom = this.config?.zoom ?? 0;
-    const warmGeneralKernel = isMultibrot && initialZoom >= DEEP_ZOOM_THRESHOLD;
-    const warmGeneralDirectKernel =
-      isMultibrot && initialZoom < DEEP_ZOOM_THRESHOLD;
-    // Likewise for the exponent-2 perturbation kernels: only views already
-    // at depth need one warm, and shallow views that later zoom past a
-    // threshold tier it up naturally over their first few tiles. Views at
-    // float-exp depth render every tile through the hybrid float-exp kernel,
-    // not the perturbation-f64 one, so the two warmups are exclusive.
-    const warmFloatExpKernel =
-      !isMultibrot && initialZoom >= FLOAT_EXP_THRESHOLD;
-    const warmDeepKernel =
-      !isMultibrot && !warmFloatExpKernel && initialZoom >= DEEP_ZOOM_THRESHOLD;
-    this.poolRendersDirectQuadratic =
-      !isMultibrot && initialZoom < DEEP_ZOOM_THRESHOLD;
+    const isDeep = initialZoom >= DEEP_ZOOM_THRESHOLD;
+    let kernel: WarmupKernel | null = null;
+    if (isMultibrot) {
+      kernel = isDeep ? "general" : "generalDirect";
+    } else if (isDeep) {
+      kernel = initialZoom >= FLOAT_EXP_THRESHOLD ? "floatExp" : "deep";
+    }
+    this.poolRendersDirectQuadratic = kernel === null;
     const poolSize = renderPoolSize();
     this.poolSize = poolSize;
     let spawnedWorkers = 0;
@@ -1114,17 +1093,8 @@ class MandelbrotMap extends L.Map {
     });
     this.pool = Pool(async () => {
       const worker = await spawn(new Worker("./worker.js"));
-      if (warmGeneralKernel) {
-        await worker({ type: "warmupGeneral" });
-      }
-      if (warmGeneralDirectKernel) {
-        await worker({ type: "warmupGeneralDirect" });
-      }
-      if (warmFloatExpKernel) {
-        await worker({ type: "warmupFloatExp" });
-      }
-      if (warmDeepKernel) {
-        await worker({ type: "warmupDeep" });
+      if (kernel) {
+        await worker({ type: "warmup", kernel });
       }
       if (++spawnedWorkers === poolSize) {
         signalPoolSpawned();

@@ -27,55 +27,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname, cpus, platform, arch } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { list, parseArgs, path } from "./args.mjs";
 import { candidateKeyFor, extractCandidates, fnv1a, loadRows } from "./ingest.mjs";
 import { caseToWasmArgs, PATHWAYS } from "./normalize.mjs";
 import { checkOutput } from "./output-check.mjs";
 import { readVariantMeta, startSession } from "./session.mjs";
 import { median, mad, geomean, isSignificant } from "./stats.mjs";
 const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-
-function parseArgs(argv) {
-  const opts = {
-    variants: null,
-    events: join(benchDir, "..", "events_rows.csv"),
-    corpus: join(benchDir, "corpus", "corpus.json"),
-    perTier: 40,
-    seed: null,
-    samples: 3,
-    warmup: 1,
-    budgetMs: 8000,
-    tileSize: 100,
-    pixelCheck: false,
-    exact: false,
-    out: null,
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--variants") opts.variants = argv[++i].split(",");
-    else if (arg === "--events") opts.events = resolve(argv[++i]);
-    else if (arg === "--corpus") opts.corpus = resolve(argv[++i]);
-    else if (arg === "--per-tier") opts.perTier = Number(argv[++i]);
-    else if (arg === "--seed") opts.seed = argv[++i];
-    else if (arg === "--samples") opts.samples = Number(argv[++i]);
-    else if (arg === "--warmup") opts.warmup = Number(argv[++i]);
-    else if (arg === "--budget-ms") opts.budgetMs = Number(argv[++i]);
-    else if (arg === "--tile-size") opts.tileSize = Number(argv[++i]);
-    else if (arg === "--pixel-check") opts.pixelCheck = true;
-    else if (arg === "--exact") opts.exact = true;
-    else if (arg === "--out") opts.out = resolve(argv[++i]);
-    else throw new Error(`Unexpected argument: ${arg}`);
-  }
-  if (!opts.variants || opts.variants.length !== 2) {
-    throw new Error(
-      "Usage: node src/validate.mjs --variants a,b [--events <csv>] [--per-tier N] " +
-        "[--seed S] [--samples N] [--budget-ms N] [--tile-size N] [--pixel-check [--exact]]",
-    );
-  }
-  // Fresh seed per experiment by default: derived from the date, so a rerun
-  // on the same day reproduces, but tomorrow's experiment gets a new sample.
-  if (opts.seed === null) opts.seed = new Date().toISOString().slice(0, 10);
-  return opts;
-}
 
 // mulberry32 over an FNV-hashed string seed: tiny, deterministic,
 // good enough for stratified sampling.
@@ -140,8 +98,31 @@ function formatDelta(ratio) {
   return `${percent >= 0 ? "+" : ""}${percent.toFixed(1)}%`;
 }
 
+const USAGE =
+  "Usage: node src/validate.mjs --variants a,b [--events <csv>] [--per-tier N] " +
+  "[--seed S] [--samples N] [--budget-ms N] [--tile-size N] [--pixel-check [--exact]]";
+
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = parseArgs(
+    {
+      variants: [list],
+      events: [path, join(benchDir, "..", "events_rows.csv")],
+      corpus: [path, join(benchDir, "corpus", "corpus.json")],
+      perTier: [Number, 40],
+      // Fresh seed per experiment by default: derived from the date, so a rerun
+      // on the same day reproduces, but tomorrow's experiment gets a new sample.
+      seed: [String, new Date().toISOString().slice(0, 10)],
+      samples: [Number, 3],
+      warmup: [Number, 1],
+      budgetMs: [Number, 8000],
+      tileSize: [Number, 100],
+      pixelCheck: [Boolean, false],
+      exact: [Boolean, false],
+      out: [path],
+    },
+    { required: ["variants"], usage: USAGE },
+  );
+  if (opts.variants.length !== 2) throw new Error(USAGE);
   const [baseline, candidate] = opts.variants;
   const variantMetas = Object.fromEntries(
     opts.variants.map((name) => [name, readVariantMeta(name)]),

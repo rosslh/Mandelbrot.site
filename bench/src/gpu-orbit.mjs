@@ -18,11 +18,12 @@
 // share) and as the longest single orbit (paid by the tile that waits on it).
 
 import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { performance } from "node:perf_hooks";
+import { parseArgs, path, viewport } from "./args.mjs";
 import { loadMaths } from "./maths.mjs";
-import { caseToWasmArgs } from "./normalize.mjs";
+import { caseToWasmArgs, visibleTiles } from "./normalize.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const maths = await loadMaths();
@@ -31,59 +32,6 @@ const maths = await loadMaths();
 const MAX_ORBIT_LENGTH = 1 << 20;
 const DELTA_SCALE = 2 ** 100;
 
-const LAYOUT_TILE_PX = 200;
-
-function parseArgs(argv) {
-  const opts = {
-    corpus: join(here, "../corpus/grid-regression.json"),
-    viewport: { width: 1600, height: 900 },
-    block: 1,
-    repeat: 3,
-    pool: 7,
-    filter: null,
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--corpus") opts.corpus = resolve(argv[++i]);
-    else if (arg === "--viewport") {
-      const [w, h] = argv[++i].split("x").map(Number);
-      opts.viewport = { width: w, height: h };
-    } else if (arg === "--block") opts.block = Number(argv[++i]);
-    else if (arg === "--repeat") opts.repeat = Number(argv[++i]);
-    else if (arg === "--pool") opts.pool = Number(argv[++i]);
-    else if (arg === "--filter") opts.filter = argv[++i];
-    else throw new Error(`Unexpected argument: ${arg}`);
-  }
-  return opts;
-}
-
-// Same layout as run-grid.mjs visibleTiles.
-function visibleTiles(tileZoom, viewport) {
-  const center = 0.64 * 2 ** tileZoom;
-  const halfX = viewport.width / (2 * LAYOUT_TILE_PX);
-  const halfY = viewport.height / (2 * LAYOUT_TILE_PX);
-  const tiles = [];
-  for (
-    let y = Math.floor(center - halfY);
-    y <= Math.floor(center + halfY);
-    y++
-  ) {
-    for (
-      let x = Math.floor(center - halfX);
-      x <= Math.floor(center + halfX);
-      x++
-    ) {
-      tiles.push({ x, y });
-    }
-  }
-  tiles.sort(
-    (a, b) =>
-      (a.x + 0.5 - center) ** 2 +
-      (a.y + 0.5 - center) ** 2 -
-      ((b.x + 0.5 - center) ** 2 + (b.y + 0.5 - center) ** 2),
-  );
-  return tiles;
-}
 
 // gpuPerturb.js orbitFor's reference choice, minus the GPU buffers: the
 // centre of the tile's block, or the view origin in the origin's block.
@@ -115,7 +63,14 @@ function buildReference(ref) {
   return length;
 }
 
-const opts = parseArgs(process.argv.slice(2));
+const opts = parseArgs({
+  corpus: [path, join(here, "../corpus/grid-regression.json")],
+  viewport: [viewport, { width: 1600, height: 900 }],
+  block: [Number, 1],
+  repeat: [Number, 3],
+  pool: [Number, 7],
+  filter: [String],
+});
 const corpus = JSON.parse(readFileSync(opts.corpus, "utf8"));
 const median = (xs) => {
   const s = [...xs].sort((a, b) => a - b);

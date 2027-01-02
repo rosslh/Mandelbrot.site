@@ -45,7 +45,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname, cpus, platform, arch } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import puppeteer from "puppeteer";
+import { launchBrowser, OFFLINE } from "./session.mjs";
+import { list, parseArgs, path, viewport } from "./args.mjs";
 import { validateCase } from "./normalize.mjs";
 import { describeAdapter, probeGpu } from "./gpu-probe.mjs";
 import { startServer } from "./server.mjs";
@@ -55,41 +56,6 @@ const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const QUIET_MS = 2500; // no new tile loads for this long = grid is done
 const PASS_TIMEOUT_MS = 180000;
-
-function parseArgs(argv) {
-  const opts = {
-    variants: null,
-    corpus: join(benchDir, "corpus", "grid-regression.json"),
-    filter: null,
-    viewport: { width: 1600, height: 900 },
-    rounds: 5,
-    warmup: 1,
-    out: null,
-    noGpu: false,
-    allowNoGpu: false,
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--variants") opts.variants = argv[++i].split(",");
-    else if (arg === "--corpus") opts.corpus = resolve(argv[++i]);
-    else if (arg === "--filter") opts.filter = argv[++i];
-    else if (arg === "--viewport") {
-      const [w, h] = argv[++i].split("x").map(Number);
-      opts.viewport = { width: w, height: h };
-    } else if (arg === "--rounds") opts.rounds = Number(argv[++i]);
-    else if (arg === "--warmup") opts.warmup = Number(argv[++i]);
-    else if (arg === "--out") opts.out = resolve(argv[++i]);
-    else if (arg === "--no-gpu") opts.noGpu = true;
-    else if (arg === "--allow-no-gpu") opts.allowNoGpu = true;
-    else throw new Error(`Unexpected argument: ${arg}`);
-  }
-  if (!opts.variants || opts.variants.length === 0) {
-    throw new Error(
-      "Usage: node src/run-e2e.mjs --variants a[,b,...] [options]",
-    );
-  }
-  return opts;
-}
 
 // "dist[:lane]" -> { dist, lane }.
 function parseVariant(name) {
@@ -239,7 +205,23 @@ function formatComparison(output) {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = parseArgs(
+    {
+      variants: [list],
+      corpus: [path, join(benchDir, "corpus", "grid-regression.json")],
+      filter: [String],
+      viewport: [viewport, { width: 1600, height: 900 }],
+      rounds: [Number, 5],
+      warmup: [Number, 1],
+      out: [path],
+      noGpu: [Boolean, false],
+      allowNoGpu: [Boolean, false],
+    },
+    {
+      required: ["variants"],
+      usage: "Usage: node src/run-e2e.mjs --variants a[,b,...] [options]",
+    },
+  );
   const corpus = JSON.parse(readFileSync(opts.corpus, "utf8"));
   let cases = corpus.cases;
   if (opts.filter) {
@@ -266,20 +248,10 @@ async function main() {
     console.log(`${name}: serving dist on port ${servers[name].port}`);
   }
 
-  const browser = await puppeteer.launch({
-    args: [
-      // Fail DNS for everything except localhost: no telemetry, no external
-      // fetches (ipapi.co, github buttons), no network noise. Page-level
-      // request interception can't do this — it never sees requests made
-      // inside dedicated workers and stalls them instead.
-      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-      "--disable-background-timer-throttling",
-      "--disable-renderer-backgrounding",
-      "--disable-backgrounding-occluded-windows",
-      ...(process.env.CI ? ["--no-sandbox"] : []),
-      ...(opts.noGpu ? ["--disable-gpu"] : []),
-    ],
-  });
+  const browser = await launchBrowser([
+    OFFLINE,
+    ...(opts.noGpu ? ["--disable-gpu"] : []),
+  ]);
 
   const gpuReport = await probeGpu(browser);
   const gpu = {

@@ -10,7 +10,8 @@
 // responsible for finishing (which closes the modal) once it actually stops.
 
 import { saveAs } from "file-saver";
-import type { ComponentChildren, JSX } from "preact";
+import type { Signal } from "@preact/signals";
+import type { ComponentChildren, JSX, RefObject } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { canFitExportColors } from "../ImageSaver";
 import type { ExportColors } from "../ImageSaver";
@@ -36,61 +37,189 @@ import { type ChoiceOption, Field, SegmentedChoice } from "./controls";
 import { SaveImagePreview } from "./SaveImagePreview";
 import type { ImageSize } from "./SaveImagePreview";
 
+/** A dialog holding a form. While `busy`, resubmission is ignored and Escape
+ * doesn't close it, though `onCancel` still hears of it. */
 function Modal({
   id,
+  title,
   open,
+  busy = false,
+  onSubmit,
   onCancel,
   children,
 }: {
   id: string;
+  title: string;
   open: boolean;
-  onCancel: (event: Event) => void;
+  busy?: boolean;
+  onSubmit: () => void;
+  onCancel: () => void;
   children: ComponentChildren;
 }): JSX.Element {
   const ref = useDialog(open);
 
   return (
-    <dialog id={id} class="overlay form-modal" ref={ref} onCancel={onCancel}>
-      {children}
+    <dialog
+      id={`${id}Modal`}
+      class="overlay form-modal"
+      ref={ref}
+      onCancel={(event) => {
+        if (busy) {
+          event.preventDefault();
+        }
+        onCancel();
+      }}
+    >
+      <form
+        id={`${id}Form`}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!busy) {
+            onSubmit();
+          }
+        }}
+      >
+        <h2>{title}</h2>
+        {children}
+      </form>
     </dialog>
   );
+}
+
+type BusyTask = ReturnType<typeof useBusyTask>;
+
+/** Runs a modal's task, closing the modal once it finishes. `label` reports
+ * its progress. */
+function useBusyTask(open: Signal<boolean>, errorTitle: string) {
+  const [busy, setBusy] = useState(false);
+  const [label, setLabel] = useState("");
+
+  const run = (initialLabel: string, task: () => Promise<void>) => {
+    setBusy(true);
+    setLabel(initialLabel);
+    withScreenAwake(task)
+      .catch((error: unknown) => {
+        if (error instanceof AnimationCancelledError) {
+          return;
+        }
+        alert(`${errorTitle}\n\n${error}`);
+        console.error(error);
+      })
+      .finally(() => {
+        setBusy(false);
+        open.value = false;
+      });
+  };
+
+  return { busy, label, setLabel, run };
 }
 
 /** The shared submit/cancel button pair, with the busy label and disabled
  * states. `cancelEnabledWhileBusy` marks a cancellable task. */
 function SubmitOrCancel({
-  submitId,
-  cancelId,
-  idleLabel,
-  busyLabel,
-  busy,
+  id,
+  label,
+  task,
   cancelEnabledWhileBusy = false,
+  autofocus,
   onCancel,
 }: {
-  submitId: string;
-  cancelId: string;
-  idleLabel: string;
-  busyLabel: string | null;
-  busy: boolean;
+  id: string;
+  label: string;
+  task?: BusyTask;
   cancelEnabledWhileBusy?: boolean;
+  autofocus?: boolean;
   onCancel: () => void;
 }): JSX.Element {
+  const busy = task?.busy ?? false;
   return (
     <div class="submit-or-cancel">
       <button
         type="button"
-        id={cancelId}
+        id={`${id}Cancel`}
         class="button-quiet"
         disabled={busy && !cancelEnabledWhileBusy}
         onClick={onCancel}
       >
         Cancel
       </button>
-      <button type="submit" id={submitId} disabled={busy}>
-        {busy && busyLabel !== null ? busyLabel : idleLabel}
+      <button
+        type="submit"
+        id={`${id}Submit`}
+        disabled={busy}
+        autofocus={autofocus}
+      >
+        {busy ? task?.label : label}
       </button>
     </div>
   );
+}
+
+function NumberInput({
+  id,
+  label,
+  inputRef,
+  ...rest
+}: {
+  id: string;
+  label: string;
+  inputRef: RefObject<HTMLInputElement>;
+  min: string;
+  max?: string;
+  step?: string;
+  onInput?: () => void;
+}): JSX.Element {
+  return (
+    <input
+      type="number"
+      required
+      id={id}
+      name={id}
+      aria-label={label}
+      ref={inputRef}
+      {...rest}
+    />
+  );
+}
+
+/** Width and height fields, with ids that start with `id`. */
+function SizeField({
+  id,
+  widthRef,
+  heightRef,
+  ...rest
+}: {
+  id: string;
+  widthRef: RefObject<HTMLInputElement>;
+  heightRef: RefObject<HTMLInputElement>;
+  min: string;
+  max?: string;
+  onInput?: () => void;
+}): JSX.Element {
+  return (
+    <Field id={`${id}SizeLabel`} label="Size">
+      <NumberInput
+        id={`${id}Width`}
+        label="Width in pixels"
+        inputRef={widthRef}
+        {...rest}
+      />
+      <span aria-hidden="true">×</span>
+      <NumberInput
+        id={`${id}Height`}
+        label="Height in pixels"
+        inputRef={heightRef}
+        {...rest}
+      />
+      <span class="form-field-unit">px</span>
+    </Field>
+  );
+}
+
+function setValue(ref: RefObject<HTMLInputElement>, value: number) {
+  if (ref.current) {
+    ref.current.value = String(value);
+  }
 }
 
 const EXPORT_COLOR_OPTIONS: ChoiceOption<ExportColors>[] = [
@@ -165,8 +294,7 @@ function defaultImageSize(): ImageSize {
 export function SaveImageModal(): JSX.Element {
   const { map, ui } = useApp();
   const open = ui.saveImageModalOpen.value;
-  const [busy, setBusy] = useState(false);
-  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const task = useBusyTask(ui.saveImageModalOpen, "Error saving image");
   const widthRef = useRef<HTMLInputElement>(null);
   const heightRef = useRef<HTMLInputElement>(null);
   const exportRawDataRef = useRef<HTMLInputElement>(null);
@@ -194,12 +322,8 @@ export function SaveImageModal(): JSX.Element {
       return;
     }
     const defaultSize = defaultImageSize();
-    if (widthRef.current) {
-      widthRef.current.value = String(defaultSize.width);
-    }
-    if (heightRef.current) {
-      heightRef.current.value = String(defaultSize.height);
-    }
+    setValue(widthRef, defaultSize.width);
+    setValue(heightRef, defaultSize.height);
     if (exportRawDataRef.current) {
       exportRawDataRef.current.checked = false;
     }
@@ -215,16 +339,12 @@ export function SaveImageModal(): JSX.Element {
   };
 
   const close = () => {
-    if (!busy) {
+    if (!task.busy) {
       ui.saveImageModalOpen.value = false;
     }
   };
 
-  const onSubmit = (event: Event) => {
-    event.preventDefault();
-    if (busy) {
-      return;
-    }
+  const onSubmit = () => {
     const size = readImageSize(widthRef.current, heightRef.current);
     if (!size) {
       return;
@@ -239,125 +359,87 @@ export function SaveImageModal(): JSX.Element {
 
     void logEvent(map, "imageSave");
 
-    setBusy(true);
-    setBusyLabel("Generating...");
     const shouldOptimize = ui.optimizeImage.peek();
     const shouldExportRawData = exportRawDataRef.current?.checked ?? false;
 
-    withScreenAwake(async () => {
+    task.run("Generating...", async () => {
       await map.imageSaver.saveVisibleImage(
         width,
         height,
         shouldOptimize,
         colors,
-        shouldOptimize ? () => setBusyLabel("Optimizing...") : undefined,
+        shouldOptimize ? () => task.setLabel("Optimizing...") : undefined,
       );
       if (shouldExportRawData) {
-        setBusyLabel("Exporting data...");
+        task.setLabel("Exporting data...");
         await map.imageSaver.saveVisibleData(width, height);
       }
-    })
-      .catch((error: unknown) => {
-        alert("Error saving image\n\n" + error);
-        console.error(error);
-      })
-      .finally(() => {
-        setBusy(false);
-        setBusyLabel(null);
-        ui.saveImageModalOpen.value = false;
-      });
+    });
   };
 
   return (
     <Modal
-      id="saveImageModal"
+      id="saveImage"
+      title="Save image"
       open={open}
-      onCancel={(event) => {
-        // Escape can't dismiss the modal while its task runs.
-        if (busy) {
-          event.preventDefault();
-        } else {
-          ui.saveImageModalOpen.value = false;
-        }
-      }}
+      busy={task.busy}
+      onSubmit={onSubmit}
+      onCancel={close}
     >
-      <form id="saveImageForm" onSubmit={onSubmit}>
-        <h2>Save image</h2>
-        {open && previewSize && (
-          <SaveImagePreview size={previewSize} colors={colors} />
-        )}
-        <Field id="imageSizeLabel" label="Size">
-          <input
-            type="number"
-            required
-            min="1"
-            id="imageWidth"
-            name="imageWidth"
-            aria-label="Width in pixels"
-            ref={widthRef}
-            onInput={onSizeInput}
+      {open && previewSize && (
+        <SaveImagePreview size={previewSize} colors={colors} />
+      )}
+      <SizeField
+        id="image"
+        min="1"
+        widthRef={widthRef}
+        heightRef={heightRef}
+        onInput={onSizeInput}
+      />
+      {canFitColors && (
+        <Field id="imageColorsLabel" label="Colors">
+          <SegmentedChoice
+            name="imageColors"
+            options={EXPORT_COLOR_OPTIONS}
+            value={colors}
+            disabled={task.busy}
+            onChange={(value) => setColors(value)}
           />
-          <span aria-hidden="true">×</span>
+        </Field>
+      )}
+      <Field id="imageOptionsLabel" label="Options">
+        <div class="checkbox-wrapper">
           <input
-            type="number"
-            required
-            min="1"
-            id="imageHeight"
-            name="imageHeight"
-            aria-label="Height in pixels"
-            ref={heightRef}
-            onInput={onSizeInput}
+            type="checkbox"
+            id="optimizeImage"
+            name="optimizeImage"
+            checked={optimizeImage}
+            onChange={(event) => {
+              ui.optimizeImage.value = event.currentTarget.checked;
+            }}
           />
-          <span class="form-field-unit">px</span>
-        </Field>
-        {canFitColors && (
-          <Field id="imageColorsLabel" label="Colors">
-            <SegmentedChoice
-              name="imageColors"
-              options={EXPORT_COLOR_OPTIONS}
-              value={colors}
-              disabled={busy}
-              onChange={(value) => setColors(value)}
-            />
-          </Field>
-        )}
-        <Field id="imageOptionsLabel" label="Options">
-          <div class="checkbox-wrapper">
-            <input
-              type="checkbox"
-              id="optimizeImage"
-              name="optimizeImage"
-              checked={optimizeImage}
-              onChange={(event) => {
-                ui.optimizeImage.value = event.currentTarget.checked;
-              }}
-            />
-            <label for="optimizeImage">
-              Reduce file size <span class="secondary">(slow)</span>
-            </label>
-          </div>
-          <div class="checkbox-wrapper">
-            <input
-              type="checkbox"
-              id="exportRawData"
-              name="exportRawData"
-              ref={exportRawDataRef}
-            />
-            <label for="exportRawData">
-              Also export raw data{" "}
-              <span class="secondary">(.npy in a .zip)</span>
-            </label>
-          </div>
-        </Field>
-        <SubmitOrCancel
-          submitId="saveImageSubmit"
-          cancelId="saveImageCancel"
-          idleLabel="Save"
-          busyLabel={busyLabel}
-          busy={busy}
-          onCancel={close}
-        />
-      </form>
+          <label for="optimizeImage">
+            Reduce file size <span class="secondary">(slow)</span>
+          </label>
+        </div>
+        <div class="checkbox-wrapper">
+          <input
+            type="checkbox"
+            id="exportRawData"
+            name="exportRawData"
+            ref={exportRawDataRef}
+          />
+          <label for="exportRawData">
+            Also export raw data <span class="secondary">(.npy in a .zip)</span>
+          </label>
+        </div>
+      </Field>
+      <SubmitOrCancel
+        id="saveImage"
+        label="Save"
+        task={task}
+        onCancel={close}
+      />
     </Modal>
   );
 }
@@ -410,8 +492,7 @@ function animationProgressLabel(progress: AnimationProgress): string {
 export function AnimateModal(): JSX.Element {
   const { map, ui } = useApp();
   const open = ui.animateModalOpen.value;
-  const [busy, setBusy] = useState(false);
-  const [busyLabel, setBusyLabel] = useState<string | null>(null);
+  const task = useBusyTask(ui.animateModalOpen, "Error generating animation");
   const [kind, setKind] = useState<AnimationKind>("in");
   const widthRef = useRef<HTMLInputElement>(null);
   const heightRef = useRef<HTMLInputElement>(null);
@@ -435,32 +516,26 @@ export function AnimateModal(): JSX.Element {
     // is kept in memory until the video is encoded, and phones have less.
     const isTouch = isTouchPrimary();
     const isTall = isTouch && window.innerHeight > window.innerWidth;
-    const [long, short] = isTouch ? ["960", "540"] : ["1280", "720"];
-    if (widthRef.current) widthRef.current.value = isTall ? short : long;
-    if (heightRef.current) heightRef.current.value = isTall ? long : short;
-    if (durationRef.current) durationRef.current.value = isTouch ? "6" : "8";
-    if (fpsRef.current) fpsRef.current.value = isTouch ? "24" : "30";
+    const [long, short] = isTouch ? [960, 540] : [1280, 720];
+    setValue(widthRef, isTall ? short : long);
+    setValue(heightRef, isTall ? long : short);
+    setValue(durationRef, isTouch ? 6 : 8);
+    setValue(fpsRef, isTouch ? 24 : 30);
     setColors("steady");
   }, [open]);
 
-  const cancelBusyTask = () => {
-    setBusyLabel("Cancelling...");
-    map.zoomAnimator.cancel();
-  };
-
+  // The task is cancellable, but the modal stays up showing progress until the
+  // run actually stops.
   const onCancel = () => {
-    if (busy) {
-      cancelBusyTask();
+    if (task.busy) {
+      task.setLabel("Cancelling...");
+      map.zoomAnimator.cancel();
     } else {
       ui.animateModalOpen.value = false;
     }
   };
 
-  const onSubmit = (event: Event) => {
-    event.preventDefault();
-    if (busy) {
-      return;
-    }
+  const onSubmit = () => {
     const spec = readAnimationSpec({
       kind,
       colors,
@@ -473,133 +548,85 @@ export function AnimateModal(): JSX.Element {
       return;
     }
 
-    setBusy(true);
-    setBusyLabel("Preparing...");
-    withScreenAwake(() =>
-      map.zoomAnimator.generate(spec, (progress: AnimationProgress) => {
-        setBusyLabel(animationProgressLabel(progress));
-      }),
-    )
-      .catch((error: unknown) => {
-        if (error instanceof AnimationCancelledError) {
-          return;
-        }
-        alert("Error generating animation\n\n" + error);
-        console.error(error);
-      })
-      .finally(() => {
-        setBusy(false);
-        setBusyLabel(null);
-        ui.animateModalOpen.value = false;
-      });
+    task.run("Preparing...", () =>
+      map.zoomAnimator.generate(spec, (progress) =>
+        task.setLabel(animationProgressLabel(progress)),
+      ),
+    );
   };
 
   return (
     <Modal
-      id="animateZoomModal"
+      id="animateZoom"
+      title="Generate zoom animation"
       open={open}
-      onCancel={(event) => {
-        if (busy) {
-          // The task is cancellable: Escape requests cancellation, but the
-          // modal stays up showing progress until the run actually stops.
-          event.preventDefault();
-          cancelBusyTask();
-        } else {
-          ui.animateModalOpen.value = false;
-        }
-      }}
+      busy={task.busy}
+      onSubmit={onSubmit}
+      onCancel={onCancel}
     >
-      <form id="animateZoomForm" onSubmit={onSubmit}>
-        <h2>Generate zoom animation</h2>
-        <Field id="animateKindLabel" label="Direction">
-          <SegmentedChoice
-            name="animateKind"
-            options={ANIMATION_KIND_OPTIONS}
-            value={kind}
-            disabled={busy}
-            onChange={(value) => setKind(value)}
-          />
-        </Field>
-        {canChooseColors && (
-          <Field id="animateColorsLabel" label="Colors">
-            <SegmentedChoice
-              name="animateColors"
-              options={ANIMATION_COLOR_OPTIONS}
-              value={colors}
-              disabled={busy}
-              onChange={(value) => setColors(value)}
-            />
-          </Field>
-        )}
-        <Field id="animateSizeLabel" label="Size">
-          <input
-            type="number"
-            required
-            id="animateWidth"
-            name="animateWidth"
-            aria-label="Width in pixels"
-            min="16"
-            max="3840"
-            ref={widthRef}
-          />
-          <span aria-hidden="true">×</span>
-          <input
-            type="number"
-            required
-            id="animateHeight"
-            name="animateHeight"
-            aria-label="Height in pixels"
-            min="16"
-            max="3840"
-            ref={heightRef}
-          />
-          <span class="form-field-unit">px</span>
-        </Field>
-        <Field id="animateDurationLabel" label="Duration">
-          <input
-            type="number"
-            required
-            id="animateDuration"
-            name="animateDuration"
-            aria-label="Duration in seconds"
-            min="1"
-            max="60"
-            step="0.5"
-            ref={durationRef}
-          />
-          <span class="form-field-unit">seconds</span>
-        </Field>
-        <Field id="animateFpsLabel" label="Frame rate">
-          <input
-            type="number"
-            required
-            id="animateFps"
-            name="animateFps"
-            aria-label="Frame rate in frames per second"
-            min="1"
-            max="60"
-            ref={fpsRef}
-          />
-          <span class="form-field-unit">fps</span>
-        </Field>
-        <p class="secondary" id="animateHint">
-          Higher resolutions, longer durations, and deep zooms take much longer
-          to render.
-          <span class="touch-only">
-            {" "}
-            Large videos can also run a phone out of memory.
-          </span>
-        </p>
-        <SubmitOrCancel
-          submitId="animateZoomSubmit"
-          cancelId="animateZoomCancel"
-          idleLabel="Generate"
-          busyLabel={busyLabel}
-          busy={busy}
-          cancelEnabledWhileBusy
-          onCancel={onCancel}
+      <Field id="animateKindLabel" label="Direction">
+        <SegmentedChoice
+          name="animateKind"
+          options={ANIMATION_KIND_OPTIONS}
+          value={kind}
+          disabled={task.busy}
+          onChange={(value) => setKind(value)}
         />
-      </form>
+      </Field>
+      {canChooseColors && (
+        <Field id="animateColorsLabel" label="Colors">
+          <SegmentedChoice
+            name="animateColors"
+            options={ANIMATION_COLOR_OPTIONS}
+            value={colors}
+            disabled={task.busy}
+            onChange={(value) => setColors(value)}
+          />
+        </Field>
+      )}
+      <SizeField
+        id="animate"
+        min="16"
+        max="3840"
+        widthRef={widthRef}
+        heightRef={heightRef}
+      />
+      <Field id="animateDurationLabel" label="Duration">
+        <NumberInput
+          id="animateDuration"
+          label="Duration in seconds"
+          min="1"
+          max="60"
+          step="0.5"
+          inputRef={durationRef}
+        />
+        <span class="form-field-unit">seconds</span>
+      </Field>
+      <Field id="animateFpsLabel" label="Frame rate">
+        <NumberInput
+          id="animateFps"
+          label="Frame rate in frames per second"
+          min="1"
+          max="60"
+          inputRef={fpsRef}
+        />
+        <span class="form-field-unit">fps</span>
+      </Field>
+      <p class="secondary" id="animateHint">
+        Higher resolutions, longer durations, and deep zooms take much longer to
+        render.
+        <span class="touch-only">
+          {" "}
+          Large videos can also run a phone out of memory.
+        </span>
+      </p>
+      <SubmitOrCancel
+        id="animateZoom"
+        label="Generate"
+        task={task}
+        cancelEnabledWhileBusy
+        onCancel={onCancel}
+      />
     </Modal>
   );
 }
@@ -625,36 +652,22 @@ export function ChangePowerModal(): JSX.Element {
 
   return (
     <Modal
-      id="changePowerModal"
+      id="changePower"
+      title="Change power?"
       open={request !== null}
+      onSubmit={() => resolve(true)}
       onCancel={() => resolve(false)}
     >
-      <form
-        id="changePowerForm"
-        onSubmit={(event) => {
-          event.preventDefault();
-          resolve(true);
-        }}
-      >
-        <h2>Change power?</h2>
-        <p>
-          Changing the power renders a different fractal and resets the view to
-          its starting position.
-        </p>
-        <div class="submit-or-cancel">
-          <button
-            type="button"
-            id="changePowerCancel"
-            class="button-quiet"
-            onClick={() => resolve(false)}
-          >
-            Cancel
-          </button>
-          <button type="submit" id="changePowerSubmit" autofocus>
-            Change
-          </button>
-        </div>
-      </form>
+      <p>
+        Changing the power renders a different fractal and resets the view to
+        its starting position.
+      </p>
+      <SubmitOrCancel
+        id="changePower"
+        label="Change"
+        autofocus
+        onCancel={() => resolve(false)}
+      />
     </Modal>
   );
 }
@@ -682,37 +695,35 @@ export function FileReadyModal(): JSX.Element {
   };
 
   return (
-    <Modal id="fileReadyModal" open={open} onCancel={close}>
-      <form
-        onSubmit={(event) => {
-          event.preventDefault();
-          void share();
-        }}
-      >
-        <h2>{files.length > 1 ? "Files ready" : "File ready"}</h2>
-        <p>Share to save to your photos or send to an app, or download.</p>
-        <div class="submit-or-cancel">
-          <button
-            type="button"
-            id="fileReadyClose"
-            class="button-quiet"
-            onClick={close}
-          >
-            Close
-          </button>
-          <button
-            type="button"
-            id="fileReadyDownload"
-            class="button-secondary"
-            onClick={() => files.forEach((file) => saveAs(file, file.name))}
-          >
-            Download
-          </button>
-          <button type="submit" id="fileReadyShare">
-            Share
-          </button>
-        </div>
-      </form>
+    <Modal
+      id="fileReady"
+      title={files.length > 1 ? "Files ready" : "File ready"}
+      open={open}
+      onSubmit={() => void share()}
+      onCancel={close}
+    >
+      <p>Share to save to your photos or send to an app, or download.</p>
+      <div class="submit-or-cancel">
+        <button
+          type="button"
+          id="fileReadyClose"
+          class="button-quiet"
+          onClick={close}
+        >
+          Close
+        </button>
+        <button
+          type="button"
+          id="fileReadyDownload"
+          class="button-secondary"
+          onClick={() => files.forEach((file) => saveAs(file, file.name))}
+        >
+          Download
+        </button>
+        <button type="submit" id="fileReadyShare">
+          Share
+        </button>
+      </div>
     </Modal>
   );
 }

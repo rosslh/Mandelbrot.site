@@ -7,6 +7,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "./args.mjs";
 import { geomean, isSignificant } from "./stats.mjs";
 
 function formatDelta(ratio) {
@@ -159,15 +160,14 @@ export function formatComparison(output, baselineName) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const argv = process.argv.slice(2);
-  let file = null;
-  let baseline = null;
-  for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === "--baseline") baseline = argv[++i];
-    else if (!argv[i].startsWith("--") && !file) file = argv[i];
-    else throw new Error(`Unexpected argument: ${argv[i]}`);
-  }
-  if (!file) throw new Error("Usage: node src/compare.mjs <results.json> [--baseline <variant>]");
+  const { file, baseline } = parseArgs(
+    { baseline: [String] },
+    {
+      positional: "file",
+      required: ["file"],
+      usage: "Usage: node src/compare.mjs <results.json> [--baseline <variant>]",
+    },
+  );
   const output = JSON.parse(readFileSync(resolve(file), "utf8"));
   console.log(formatComparison(output, baseline ?? undefined));
 }

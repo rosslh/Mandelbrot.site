@@ -24,6 +24,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "./args.mjs";
 import { createProber, mergeStats, statsBlock } from "./enrich.mjs";
 import { isValidCoordinate, pathwayFor, validateCase, PATHWAYS } from "./normalize.mjs";
 
@@ -76,24 +77,6 @@ const COVERAGE_CLASSES = [
 // probe by pixel count; per-pixel cost is size-invariant) fits the per-case
 // budget with a handful of samples.
 const SAMPLE_TARGET_MS = 3500;
-
-function parseArgs(argv) {
-  const opts = { file: null, artifact: null, budgetMs: undefined, write: false };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--artifact") opts.artifact = argv[++i];
-    else if (arg === "--budget-ms") opts.budgetMs = Number(argv[++i]);
-    else if (arg === "--write") opts.write = true;
-    else if (!arg.startsWith("--") && !opts.file) opts.file = arg;
-    else throw new Error(`Unexpected argument: ${arg}`);
-  }
-  if (!opts.file) {
-    throw new Error(
-      "Usage: node src/ingest.mjs <export.csv|json> [--artifact <name>] [--budget-ms N] [--write]",
-    );
-  }
-  return opts;
-}
 
 // Minimal RFC-4180 CSV parser (quoted fields, embedded commas/newlines).
 export function parseCsv(text) {
@@ -440,7 +423,15 @@ const REPORT_HEADER = formatRow([
 ]);
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = parseArgs(
+    { artifact: [String], budgetMs: [Number], write: [Boolean, false] },
+    {
+      positional: "file",
+      required: ["file"],
+      usage:
+        "Usage: node src/ingest.mjs <export.csv|json> [--artifact <name>] [--budget-ms N] [--write]",
+    },
+  );
   const rows = loadRows(resolve(opts.file));
   const { candidates, skipped, referenceDate } = extractCandidates(rows);
   console.log(
@@ -463,7 +454,7 @@ async function main() {
   // incumbents appear in the report with numbers.
   const prober = await createProber({
     artifact: opts.artifact,
-    budgetMs: opts.budgetMs,
+    budgetMs: opts.budgetMs ?? undefined,
   });
   console.log(
     `Probing with artifact ${prober.artifactName} (${prober.artifactSha.slice(0, 8)})...`,

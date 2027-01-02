@@ -30,6 +30,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs, path } from "./args.mjs";
 import { buildVariant, PRODUCTION_DEFAULTS } from "./build.mjs";
 import { caseToWasmArgs } from "./normalize.mjs";
 import { readVariantMeta, startSession } from "./session.mjs";
@@ -186,35 +187,19 @@ export async function createProber({ artifact, budgetMs, useCache = true }) {
   };
 }
 
-function parseArgs(argv) {
-  const opts = {
-    corpus: join(benchDir, "corpus", "corpus.json"),
-    artifact: null,
-    budgetMs: DEFAULT_PROBE_BUDGET_MS,
-    write: false,
-    check: null,
-    bless: false,
-    filter: null,
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--corpus") opts.corpus = resolve(argv[++i]);
-    else if (arg === "--artifact") opts.artifact = argv[++i];
-    else if (arg === "--budget-ms") opts.budgetMs = Number(argv[++i]);
-    else if (arg === "--write") opts.write = true;
-    else if (arg === "--check") opts.check = argv[++i];
-    else if (arg === "--bless") opts.bless = true;
-    else if (arg === "--filter") opts.filter = argv[++i];
-    else throw new Error(`Unexpected argument: ${arg}`);
-  }
+async function main() {
+  const opts = parseArgs({
+    corpus: [path, join(benchDir, "corpus", "corpus.json")],
+    artifact: [String],
+    budgetMs: [Number, DEFAULT_PROBE_BUDGET_MS],
+    write: [Boolean, false],
+    check: [String],
+    bless: [Boolean, false],
+    filter: [String],
+  });
   if (opts.bless && !opts.check) {
     throw new Error("--bless only makes sense with --check <variant>");
   }
-  return opts;
-}
-
-async function main() {
-  const opts = parseArgs(process.argv.slice(2));
   const corpus = JSON.parse(readFileSync(opts.corpus, "utf8"));
   let cases = corpus.cases;
   if (opts.filter) {

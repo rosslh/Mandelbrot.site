@@ -1,34 +1,21 @@
 import type { JSX } from "preact";
-import { CheckboxSpec, NumberSpec, SelectSpec, SliderSpec } from "../../config";
-import { resetSpec, settingSpec } from "../../state/settingsController";
 import {
   SettingCheckbox,
   SettingNumberInput,
   SettingSelect,
-  SettingSliderInput,
+  SettingSlider,
 } from "../inputs";
-import { Panel, ResetButton } from "./Panel";
+import { Panel } from "./Panel";
 
 export function ColorPalettePanel(): JSX.Element {
   return (
     <Panel
       id="colorPalette"
-      summary={
-        <>
-          <label for="palette">Color palette</label>
-          <ResetButton
-            spec={resetSpec("resetColorPalette")}
-            title="Reset color palette"
-          />
-        </>
-      }
+      title={<label for="palette">Color palette</label>}
+      reset="resetColorPalette"
     >
       <div class="input-wrapper">
-        <SettingSelect
-          spec={settingSpec<SelectSpec>("palette")}
-          required
-          class="full-width"
-        >
+        <SettingSelect setting="palette" required class="full-width">
           <optgroup label="Sequential (Multi-Hue)">
             <option value="cividis">Cividis</option>
             <option value="cool">Cool</option>
@@ -78,27 +65,17 @@ export function ColorPalettePanel(): JSX.Element {
       </div>
       <div class="input-wrapper">
         <label for="colorDensity">Color density</label>
-        <SettingNumberInput
-          spec={settingSpec<NumberSpec>("colorDensity")}
-          min="1"
-          max="100"
-          step="1"
-        />
+        <SettingNumberInput setting="colorDensity" min="1" max="100" step="1" />
       </div>
-      <div class="input-wrapper">
-        <label for="paletteOffset">Palette offset</label>
-        <SettingSliderInput
-          spec={settingSpec<SliderSpec>("paletteOffset")}
-          min="0"
-          max="100"
-          step="1"
-          class="full-width"
-        />
-      </div>
-      <div class="checkbox-wrapper">
-        <SettingCheckbox spec={settingSpec<CheckboxSpec>("reverseColors")} />
-        <label for="reverseColors">Reverse colors</label>
-      </div>
+      <SettingSlider
+        label="Palette offset"
+        setting="paletteOffset"
+        min="0"
+        max="100"
+        step="1"
+        class="full-width"
+      />
+      <SettingCheckbox setting="reverseColors" label="Reverse colors" />
     </Panel>
   );
 }

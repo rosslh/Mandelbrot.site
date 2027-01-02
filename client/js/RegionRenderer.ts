@@ -1,39 +1,39 @@
 import type MandelbrotMap from "./MandelbrotMap";
 import type { TilePosition } from "./MandelbrotMap";
-import { coloringOptions } from "./config";
+import { coloringOptions, standaloneColoring } from "./config";
+import { imageDataFrom } from "./device";
 import type { LayerTile } from "./frameLayers";
 import { widestDensity } from "./layerTile";
-import {
-  CalculateRequest,
+import type {
   ColoringOptions,
-  DistanceEstimateRequest,
-  DistanceEstimateResponse,
   FrameColoring,
-  JuliaRequest,
-  LayerTileRequest,
-  LayerTileResponse,
   MandelbrotResponse,
-  NucleusRequest,
-  NucleusResponse,
-  PeriodRequest,
-  PeriodResponse,
-  RecolorRequest,
-  RecolorResponse,
   TileRect,
   TileRenderPayload,
+  WorkerRequest,
+  WorkerResponses,
 } from "./protocol";
+import { buildPaletteCdf, measureRender } from "./TileCache";
 
-/** An explicit coordinate frame for a render: the world origin (as
- * arbitrary-precision decimal strings) and deep-zoom offset the payload's tile
- * bounds are relative to. Renders that target a fixed absolute region of the
- * plane — like the minimap's full-set view — pass one instead of inheriting
- * the map's frame, which wanders with the view and whose deep-zoom scaling
- * would underflow a shallow region's coordinates. */
-export type RenderFrame = {
-  originRe: string;
-  originIm: string;
-  zoomOffset: number;
-};
+/** What a render can set for itself instead of taking it from the map.
+ *
+ * - `originRe`, `originIm`, `zoomOffset`: the frame the bounds are relative to.
+ *   Renders of a fixed region of the plane, like the minimap's, pin it, as the
+ *   map's wanders with the view.
+ * - `coloring`: the palette mapping. By default the map's equalization table
+ *   rides along, so a fresh render matches a recolor of cached values
+ *   byte-for-byte and all tiles share one mapping.
+ * - `pixelRatio`: how many render pixels span one displayed pixel.
+ * - `maxIterations`: the iteration cap.
+ *
+ * Leave out what should keep its default: the wasm deserializer does not
+ * treat a field that is present but undefined as missing. */
+export type RenderOptions = Partial<
+  Omit<
+    TileRenderPayload,
+    "bounds" | "imageWidth" | "imageHeight" | "power" | "smoothColoring"
+  >
+>;
 
 /** Renders regions of the current view through the worker pool — the shared
  * engine behind the visible tile layer and offscreen work (image export;
@@ -47,52 +47,39 @@ class RegionRenderer {
     this.map = map;
   }
 
+  /** Runs a request on the next free worker. */
+  async run<R extends WorkerRequest>(
+    request: R,
+  ): Promise<WorkerResponses[R["type"]]> {
+    const response = await this.map.pool.queue((worker) => worker(request));
+    return response as WorkerResponses[R["type"]];
+  }
+
   /** Snapshots the current render parameters for the given region. Taken at
    * build time rather than when the pool gets to the task: auto palette
    * adjustment mutates the config as background tiles finish, and an export
    * whose columns straddle such a refit comes out with two different color
-   * mappings. The optional `frame` pins the bounds to an explicit origin and
-   * zoom offset instead of the map's current ones; the appearance settings
-   * still come from the map either way. The optional `coloring` overrides the
-   * palette mapping entirely: consumers that manage their own palette (the
-   * zoom animator, which colors frames whose iteration counts are not the
-   * on-screen view's; the image export, whose columns must all share the
-   * mapping resolved when it started) pass one so the render does not inherit
-   * the map's live viewport-global table. The optional `pixelRatio` is
-   * how many render pixels span one displayed pixel (see
-   * TileRenderPayload.pixelRatio); omitted means 1. The optional
-   * `maxIterations` replaces the map's iteration cap, for renders whose view
-   * does not need the on-screen one's (the minimap). */
+   * mappings. Returns the escape values only if `options` asks for them. */
   buildPayload(
     bounds: TileRect,
     imageWidth: number,
     imageHeight: number,
-    includeValues: boolean,
-    frame?: RenderFrame,
-    coloring?: ColoringOptions,
-    pixelRatio?: number,
-    maxIterations: number = this.map.config.maxIterations,
+    options: RenderOptions = {},
   ): TileRenderPayload {
+    const { config, origin, zoomOffset, paletteCdf } = this.map;
     return {
-      // Only set when given: the wasm deserializer defaults a missing field
-      // to 1, and a present-but-undefined one is not "missing".
-      ...(pixelRatio === undefined ? {} : { pixelRatio }),
-      includeValues,
-      originRe: frame ? frame.originRe : this.map.origin.re,
-      originIm: frame ? frame.originIm : this.map.origin.im,
+      includeValues: false,
+      originRe: origin.re,
+      originIm: origin.im,
       bounds,
-      zoomOffset: frame ? frame.zoomOffset : this.map.zoomOffset,
-      maxIterations,
-      power: this.map.config.power,
+      zoomOffset,
+      maxIterations: config.maxIterations,
+      power: config.power,
       imageWidth,
       imageHeight,
-      smoothColoring: this.map.config.smoothColoring,
-      // By default the viewport's equalization table rides along (histogram
-      // coloring), so a fresh render matches a recolor of cached values
-      // byte-for-byte and all tiles share one viewport-global mapping. An
-      // explicit `coloring` opts out of that shared table (see above).
-      coloring:
-        coloring ?? coloringOptions(this.map.config, this.map.paletteCdf),
+      smoothColoring: config.smoothColoring,
+      coloring: options.coloring ?? coloringOptions(config, paletteCdf),
+      ...options,
     };
   }
 
@@ -129,16 +116,7 @@ class RegionRenderer {
       zoom,
     };
 
-    const request: CalculateRequest = {
-      type: "calculate",
-      payload: this.buildPayload(bounds, 1, 1, false),
-    };
-
-    const response = (await this.map.pool.queue((workerTask) =>
-      workerTask(request),
-    )) as MandelbrotResponse;
-
-    return response.maxIter;
+    return (await this.renderRegion(bounds, 1, 1)).maxIter;
   }
 
   /** The exterior distance estimate from a single point to the boundary of
@@ -151,18 +129,10 @@ class RegionRenderer {
     position: TilePosition,
     zoom: number,
   ): Promise<number | null> {
-    const request: DistanceEstimateRequest = {
+    const distance = await this.run({
       type: "distanceEstimate",
-      payload: {
-        ...this.map.pointLocation(position, zoom),
-        maxIterations: this.map.config.maxIterations,
-        power: this.map.config.power,
-      },
-    };
-
-    const distance = (await this.map.pool.queue((workerTask) =>
-      workerTask(request),
-    )) as DistanceEstimateResponse;
+      payload: this.pointQuery(position, zoom),
+    });
 
     return distance < 0 ? null : distance;
   }
@@ -179,18 +149,10 @@ class RegionRenderer {
     position: TilePosition,
     zoom: number,
   ): Promise<number | null> {
-    const request: PeriodRequest = {
+    const period = await this.run({
       type: "period",
-      payload: {
-        ...this.map.pointLocation(position, zoom),
-        maxIterations: this.map.config.maxIterations,
-        power: this.map.config.power,
-      },
-    };
-
-    const period = (await this.map.pool.queue((workerTask) =>
-      workerTask(request),
-    )) as PeriodResponse;
+      payload: this.pointQuery(position, zoom),
+    });
 
     return period > 0 ? period : null;
   }
@@ -205,114 +167,59 @@ class RegionRenderer {
     position: TilePosition,
     zoom: number,
     viewRadius: number,
-  ): Promise<NucleusResponse> {
-    const request: NucleusRequest = {
+  ): Promise<WorkerResponses["minibrotNucleus"]> {
+    return this.run({
       type: "minibrotNucleus",
-      payload: {
-        ...this.map.pointLocation(position, zoom),
-        maxIterations: this.map.config.maxIterations,
-        power: this.map.config.power,
-        viewRadius,
-      },
-    };
-
-    return (await this.map.pool.queue((workerTask) =>
-      workerTask(request),
-    )) as NucleusResponse;
+      payload: { ...this.pointQuery(position, zoom), viewRadius },
+    });
   }
 
-  /** Renders a Julia set thumbnail for the parameter `c = (cRe, cIm)` under
-   * the cursor (issue #12), returning the full worker response for a
-   * `size x size` image (RGBA bytes, iteration range, and — when
-   * `includeValues` is set — the per-pixel escape values the panel's palette
-   * refit recolors from). Uses the map's current palette, iteration cap,
-   * power, and appearance settings — read at call time, like the tile
-   * renderer — so the preview matches the fractal on screen. `c` is an
-   * ordinary f64: Julia sets live within `|c| < 2`, far inside f64 precision,
-   * so the cursor's deep-zoom sub-pixel precision is not needed for the
-   * parameter. */
-  async renderJulia(
+  private pointQuery(position: TilePosition, zoom: number) {
+    const { maxIterations, power } = this.map.config;
+    return { ...this.map.pointLocation(position, zoom), maxIterations, power };
+  }
+
+  /** Renders a `size x size` Julia set thumbnail for the parameter
+   * `c = (cRe, cIm)` under the cursor (issue #12), with its escape values. Uses
+   * the map's current settings, so the preview matches the fractal on screen.
+   * `c` is an ordinary f64: Julia sets live within `|c| < 2`, far inside f64
+   * precision, so the cursor's deep-zoom sub-pixel precision is not needed. */
+  renderJulia(
     cRe: number,
     cIm: number,
     size: number,
-    includeValues: boolean,
   ): Promise<MandelbrotResponse> {
-    const request: JuliaRequest = {
+    const { config } = this.map;
+    return this.run({
       type: "julia",
       payload: {
         cRe,
         cIm,
-        maxIterations: this.map.config.maxIterations,
-        power: this.map.config.power,
+        maxIterations: config.maxIterations,
+        power: config.power,
         imageWidth: size,
         imageHeight: size,
-        smoothColoring: this.map.config.smoothColoring,
-        includeValues,
-        coloring: coloringOptions(this.map.config),
+        smoothColoring: config.smoothColoring,
+        includeValues: true,
+        coloring: coloringOptions(config),
       },
-    };
-
-    return (await this.map.pool.queue((workerTask) =>
-      workerTask(request),
-    )) as MandelbrotResponse;
+    });
   }
 
   /** Renders the region and returns the full worker response: the RGBA
-   * image, the escaped-pixel iteration range, the precision tier, and (when
-   * `includeValues` is set) the per-pixel smoothed escape values that
-   * recoloring consumes. The optional `frame` pins the bounds to an explicit
-   * origin and zoom offset instead of the map's current ones; the optional
-   * `coloring` overrides the palette mapping instead of inheriting the map's
-   * viewport-global one, the optional `pixelRatio` sets the displayed-pixel
-   * scale, and the optional `maxIterations` replaces the map's iteration cap
-   * (see buildPayload). */
+   * image, the escaped-pixel iteration range, the precision tier, and (with
+   * `includeValues`) the per-pixel smoothed escape values, `Infinity` for
+   * interior pixels, that recoloring consumes. */
   async renderRegion(
     bounds: TileRect,
     imageWidth: number,
     imageHeight: number,
-    includeValues: boolean,
-    frame?: RenderFrame,
-    coloring?: ColoringOptions,
-    pixelRatio?: number,
-    maxIterations?: number,
+    options?: RenderOptions,
   ): Promise<MandelbrotResponse> {
-    const request: CalculateRequest = {
+    return this.run({
       type: "calculate",
-      payload: this.buildPayload(
-        bounds,
-        imageWidth,
-        imageHeight,
-        includeValues,
-        frame,
-        coloring,
-        pixelRatio,
-        maxIterations,
-      ),
-    };
-
-    return (await this.map.pool.queue((workerTask) =>
-      workerTask(request),
-    )) as MandelbrotResponse;
-  }
-
-  /** Renders the region only to measure its escape values: the response's
-   * image is empty. For the standard coloring method. */
-  async measureRegion(
-    bounds: TileRect,
-    imageWidth: number,
-    imageHeight: number,
-  ): Promise<MandelbrotResponse> {
-    const request: CalculateRequest = {
-      type: "calculate",
-      payload: {
-        ...this.buildPayload(bounds, imageWidth, imageHeight, true),
-        includeImage: false,
-      },
-    };
-
-    return (await this.map.pool.queue((workerTask) =>
-      workerTask(request),
-    )) as MandelbrotResponse;
+      payload: this.buildPayload(bounds, imageWidth, imageHeight, options),
+    });
   }
 
   /** Renders one tile of an animation's layers and returns the RGBA bytes of
@@ -323,128 +230,71 @@ class RegionRenderer {
     colorings: FrameColoring[],
     frameWidth: number,
     frameHeight: number,
-  ): Promise<LayerTileResponse> {
-    const request: LayerTileRequest = {
+  ): Promise<Uint8Array[]> {
+    const pixelRatio =
+      this.viewPixelRatio(frameWidth, frameHeight) * widestDensity(tile);
+    return this.run({
       type: "layerTile",
       payload: {
-        render: {
-          ...this.buildPayload(
-            bounds,
-            tile.columns,
-            tile.rows,
-            true,
-            undefined,
-            // Only the coloring method matters here: the pieces are colored
-            // from the escape values. The fixed-palette methods color the
-            // tile's own image regardless, so leave out the adjustments that
-            // are slow to apply.
-            {
-              ...colorings[0].coloring,
-              shiftHueAmount: 0,
-              saturateAmount: 0,
-              lightenAmount: 0,
-            },
-            this.viewPixelRatio(frameWidth, frameHeight) * widestDensity(tile),
-          ),
+        render: this.buildPayload(bounds, tile.columns, tile.rows, {
+          includeValues: true,
           includeImage: false,
-        },
+          // Only the coloring method matters here: the pieces are colored
+          // from the escape values. The fixed-palette methods color the
+          // tile's own image regardless, so leave out the adjustments that
+          // are slow to apply.
+          coloring: {
+            ...colorings[0].coloring,
+            shiftHueAmount: 0,
+            saturateAmount: 0,
+            lightenAmount: 0,
+          },
+          pixelRatio,
+        }),
         tile,
         colorings,
         frameWidth,
         frameHeight,
       },
-    };
-
-    return (await this.map.pool.queue((workerTask) =>
-      workerTask(request),
-    )) as LayerTileResponse;
+    });
   }
 
   /** Re-applies a palette to previously rendered escape values, returning the
    * new RGBA bytes — the same worker path the tile layer uses to recolor
    * cached tiles without re-rendering. */
-  async recolor(
+  recolor(
     values: Float32Array,
     coloring: ColoringOptions,
   ): Promise<Uint8Array> {
-    const request: RecolorRequest = {
-      type: "recolor",
-      payload: { values, coloring },
-    };
-
-    return (await this.map.pool.queue((workerTask) =>
-      workerTask(request),
-    )) as RecolorResponse;
+    return this.run({ type: "recolor", payload: { values, coloring } });
   }
 
-  /** Renders the region and returns only its per-pixel smoothed escape values
-   * (row-major, `imageHeight * imageWidth` floats; `Infinity` for interior
-   * pixels), skipping the colorized image. Used by the raw-data export, which
-   * needs the numbers the tile layer normally caches for recoloring rather
-   * than the RGBA bytes. */
-  async renderValues(
-    bounds: TileRect,
-    imageWidth: number,
-    imageHeight: number,
-    pixelRatio?: number,
-  ): Promise<Float32Array> {
-    const response = await this.renderRegion(
-      bounds,
-      imageWidth,
-      imageHeight,
-      true,
-      undefined,
-      undefined,
-      pixelRatio,
-    );
-
-    if (!response.values) {
-      throw new Error("Render did not return escape values");
+  /** The picture for a square thumbnail, its palette fitted to its own
+   * iteration range as the tile layer fits the view's, and equalized over its
+   * own values: the map's fit describes the view, not the thumbnail (see
+   * standaloneColoring). A render without escape values or escaped pixels
+   * keeps its colors. */
+  async fitThumbnail(
+    response: MandelbrotResponse,
+    size: number,
+    keepMethodFlags: boolean,
+  ): Promise<ImageData> {
+    const { config } = this.map;
+    const stats = measureRender(response, size, size);
+    if (!stats || !response.values) {
+      return imageDataFrom(response.image, size, size);
     }
-
-    return response.values;
-  }
-
-  /** Renders the region to an offscreen canvas (no escape values, no tile
-   * cache entry — pure pixels for export-style consumers). The optional
-   * `coloring` overrides the palette mapping instead of inheriting the map's
-   * viewport-global one (see buildPayload), and the optional `pixelRatio`
-   * sets the displayed-pixel scale. */
-  async renderToCanvas(
-    bounds: TileRect,
-    imageWidth: number,
-    imageHeight: number,
-    coloring?: ColoringOptions,
-    pixelRatio?: number,
-  ): Promise<HTMLCanvasElement> {
-    const canvas = document.createElement("canvas");
-    const context = canvas.getContext("2d");
-
-    if (!context) {
-      throw new Error("Failed to get canvas context");
-    }
-
-    canvas.width = imageWidth;
-    canvas.height = imageHeight;
-
-    const response = await this.renderRegion(
-      bounds,
-      imageWidth,
-      imageHeight,
-      false,
-      undefined,
-      coloring,
-      pixelRatio,
-    );
-
-    const imageData = new ImageData(
-      Uint8ClampedArray.from(response.image),
-      imageWidth,
-      imageHeight,
-    );
-    context.putImageData(imageData, 0, 0);
-
-    return canvas;
+    const coloring = standaloneColoring(config, {
+      keepMethodFlags,
+      window: stats.fitted,
+      paletteCdf: buildPaletteCdf(
+        stats,
+        stats.fitted,
+        config.histogramColoring / 100,
+      ),
+    });
+    const image = await this.recolor(response.values, coloring);
+    return imageDataFrom(image, size, size);
   }
 }
 

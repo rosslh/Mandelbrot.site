@@ -22,7 +22,7 @@
 // it times with, so every e2e result records the adapter it ran on.
 
 import { pathToFileURL } from "node:url";
-import puppeteer from "puppeteer";
+import { launchBrowser, OFFLINE } from "./session.mjs";
 import { startServer } from "./server.mjs";
 
 const PROBE = async () => {
@@ -190,16 +190,7 @@ async function main() {
   const ownArgs = dashIndex >= 0 ? argv.slice(0, dashIndex) : argv;
   const asJson = ownArgs.includes("--json");
 
-  const browser = await puppeteer.launch({
-    args: [
-      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-      "--disable-background-timer-throttling",
-      "--disable-renderer-backgrounding",
-      "--disable-backgrounding-occluded-windows",
-      ...(process.env.CI ? ["--no-sandbox"] : []),
-      ...extraFlags,
-    ],
-  });
+  const browser = await launchBrowser([OFFLINE, ...extraFlags]);
 
   let report;
   try {

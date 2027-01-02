@@ -141,14 +141,13 @@ export function PinnedLocationsPanel(): JSX.Element {
   const locations = ui.pinnedLocations.value;
 
   return (
-    <Panel id="pinnedLocations" summary={<span>Pinned locations</span>}>
+    <Panel id="pinnedLocations" title="Pinned locations">
       <p
         class="secondary"
         id="pinnedLocationsEmpty"
         hidden={locations.length > 0}
       >
-        Pin the current view with the share button <PinIcon aria-hidden /> to
-        save it here.
+        Pin the current view with the share button <PinIcon /> to save it here.
       </p>
       <ul id="pinnedLocationsList">
         {locations.map((location) => (

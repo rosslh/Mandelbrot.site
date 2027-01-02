@@ -593,7 +593,7 @@ datalist {
 
   // While the view's tiles are still rendering the last-drawn histogram
   // stays up, dimmed beneath the spinner, instead of blanking out (the
-  // stats list is hidden by showLoading).
+  // stats list is hidden meanwhile).
   &.loading {
     canvas {
       opacity: 0.35;

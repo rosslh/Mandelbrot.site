@@ -19,23 +19,10 @@ import { cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, writeFil
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "./args.mjs";
 
 const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoDir = resolve(benchDir, "..");
-
-function parseArgs(argv) {
-  const opts = { name: null, ref: null };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--ref") opts.ref = argv[++i];
-    else if (arg.startsWith("--") || opts.name) throw new Error(`Unexpected argument: ${arg}`);
-    else opts.name = arg;
-  }
-  if (!opts.name || !/^[\w-]+$/.test(opts.name)) {
-    throw new Error("Usage: node src/build-dist.mjs <name> [--ref <git-ref>]");
-  }
-  return opts;
-}
 
 function run(command, args, cwd) {
   console.log(`[${cwd}] ${command} ${args.join(" ")}`);
@@ -43,8 +30,14 @@ function run(command, args, cwd) {
   if (result.status !== 0) throw new Error(`${command} ${args.join(" ")} failed in ${cwd}`);
 }
 
+const USAGE = "Usage: node src/build-dist.mjs <name> [--ref <git-ref>]";
+
 function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = parseArgs(
+    { ref: [String] },
+    { positional: "name", usage: USAGE, required: ["name"] },
+  );
+  if (!/^[\w-]+$/.test(opts.name)) throw new Error(USAGE);
   let sourceDir = repoDir;
   let worktree = null;
 

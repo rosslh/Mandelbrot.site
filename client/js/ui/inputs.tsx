@@ -4,7 +4,7 @@
 // visual effect. Ids and names match the setting keys, as the HTML always
 // did, so the stylesheet and <label for> wiring keep working unchanged.
 
-import type { JSX } from "preact";
+import type { ComponentChildren, JSX } from "preact";
 import { useSignalEffect } from "@preact/signals";
 import type {
   CheckboxSpec,
@@ -24,6 +24,7 @@ import {
   commitSelectSetting,
   commitSliderSetting,
   parseNumberValue,
+  settingSpec,
 } from "../state/settingsController";
 import { useApp } from "./AppContext";
 import { useSyncedInput } from "./hooks";
@@ -49,10 +50,11 @@ type InputExtras = Omit<
 >;
 
 export function SettingNumberInput({
-  spec,
+  setting,
   ...rest
-}: { spec: NumberSpec } & InputExtras): JSX.Element {
+}: { setting: NumberSpec["key"] } & InputExtras): JSX.Element {
   const { map, ui } = useApp();
+  const spec = settingSpec<NumberSpec>(setting);
 
   const { ref, onInput } = useSyncedInput({
     display: () => String(map.store.signals[spec.key].value),
@@ -85,10 +87,10 @@ export function SettingNumberInput({
   return (
     <input
       type="number"
-      inputMode={spec.allowFraction ? "decimal" : "numeric"}
+      inputMode="numeric"
       required
-      id={spec.key}
-      name={spec.key}
+      id={setting}
+      name={setting}
       ref={ref}
       onInput={onInput}
       {...rest}
@@ -96,16 +98,26 @@ export function SettingNumberInput({
   );
 }
 
-export function CoordinateInput({
-  spec,
+/** A setting typed as text, because it needs more than a number field holds:
+ * a coordinate, or the magnification, which is stored as the effective zoom
+ * level it snaps to. */
+export function SettingTextInput({
+  setting,
 }: {
-  spec: CoordinateSpec;
+  setting: (CoordinateSpec | MagnificationSpec)["key"];
 }): JSX.Element {
   const { map } = useApp();
+  const spec = settingSpec<CoordinateSpec | MagnificationSpec>(setting);
 
   const { ref, onInput } = useSyncedInput({
-    display: () => map.store.signals[spec.key].value,
-    commit: (raw) => commitCoordinateSetting(map, spec, raw),
+    display: () =>
+      spec.control === "magnification"
+        ? formatMagnification(map.store.signals.zoom.value)
+        : map.store.signals[spec.key].value,
+    commit: (raw) =>
+      spec.control === "magnification"
+        ? commitMagnificationSetting(map, spec, raw)
+        : commitCoordinateSetting(map, spec, raw),
     debounceMs: TYPED_INPUT_DEBOUNCE_MS,
   });
 
@@ -114,47 +126,23 @@ export function CoordinateInput({
       type="text"
       {...FREE_TEXT_NUMBER}
       required
-      id={spec.key}
-      name={spec.key}
+      id={setting}
+      name={setting}
       ref={ref}
       onInput={onInput}
     />
   );
 }
 
-/** The zoom setting's input: displayed and edited as a magnification factor,
- * stored as the effective zoom level it snaps to. */
-export function MagnificationInput({
-  spec,
-}: {
-  spec: MagnificationSpec;
-}): JSX.Element {
-  const { map } = useApp();
-
-  const { ref, onInput } = useSyncedInput({
-    display: () => formatMagnification(map.store.signals.zoom.value),
-    commit: (raw) => commitMagnificationSetting(map, spec, raw),
-    debounceMs: TYPED_INPUT_DEBOUNCE_MS,
-  });
-
-  return (
-    <input
-      type="text"
-      {...FREE_TEXT_NUMBER}
-      required
-      id={spec.key}
-      name={spec.key}
-      ref={ref}
-      onInput={onInput}
-    />
-  );
-}
-
-export function SettingSliderInput({
-  spec,
+/** A labeled slider. */
+export function SettingSlider({
+  setting,
+  label,
+  hidden,
   ...rest
-}: { spec: SliderSpec } & InputExtras): JSX.Element {
+}: { setting: SliderSpec["key"]; label: string } & InputExtras): JSX.Element {
   const { map } = useApp();
+  const spec = settingSpec<SliderSpec>(setting);
 
   const { ref, onInput } = useSyncedInput({
     display: () => String(map.store.signals[spec.key].value),
@@ -163,14 +151,17 @@ export function SettingSliderInput({
   });
 
   return (
-    <input
-      type="range"
-      id={spec.key}
-      name={spec.key}
-      ref={ref}
-      onInput={onInput}
-      {...rest}
-    />
+    <div class="input-wrapper" hidden={hidden}>
+      <label for={setting}>{label}</label>
+      <input
+        type="range"
+        id={setting}
+        name={setting}
+        ref={ref}
+        onInput={onInput}
+        {...rest}
+      />
+    </div>
   );
 }
 
@@ -180,20 +171,21 @@ type SelectExtras = Omit<
 >;
 
 export function SettingSelect({
-  spec,
+  setting,
   children,
   ...rest
 }: {
-  spec: SelectSpec | SelectNumberSpec;
-  children: JSX.Element | JSX.Element[];
+  setting: (SelectSpec | SelectNumberSpec)["key"];
+  children: ComponentChildren;
 } & SelectExtras): JSX.Element {
   const { map } = useApp();
+  const spec = settingSpec<SelectSpec | SelectNumberSpec>(setting);
   const value = String(map.store.signals[spec.key].value);
 
   return (
     <select
-      id={spec.key}
-      name={spec.key}
+      id={setting}
+      name={setting}
       value={value}
       onChange={(event) =>
         commitSelectSetting(map, spec, event.currentTarget.value)
@@ -205,19 +197,32 @@ export function SettingSelect({
   );
 }
 
-export function SettingCheckbox({ spec }: { spec: CheckboxSpec }): JSX.Element {
+/** A labeled checkbox. */
+export function SettingCheckbox({
+  setting,
+  label,
+  hidden,
+}: {
+  setting: CheckboxSpec["key"];
+  label: ComponentChildren;
+  hidden?: boolean;
+}): JSX.Element {
   const { map } = useApp();
-  const checked = Boolean(map.store.signals[spec.key].value);
+  const spec = settingSpec<CheckboxSpec>(setting);
+  const checked = Boolean(map.store.signals[setting].value);
 
   return (
-    <input
-      type="checkbox"
-      id={spec.key}
-      name={spec.key}
-      checked={checked}
-      onChange={(event) =>
-        commitCheckboxSetting(map, spec, event.currentTarget.checked)
-      }
-    />
+    <div class="checkbox-wrapper" hidden={hidden}>
+      <input
+        type="checkbox"
+        id={setting}
+        name={setting}
+        checked={checked}
+        onChange={(event) =>
+          commitCheckboxSetting(map, spec, event.currentTarget.checked)
+        }
+      />
+      <label for={setting}>{label}</label>
+    </div>
   );
 }

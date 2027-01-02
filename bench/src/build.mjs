@@ -24,6 +24,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseArgs } from "./args.mjs";
 
 const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const repoDir = resolve(benchDir, "..");
@@ -47,48 +48,6 @@ export const PRODUCTION_DEFAULTS = {
   wasmOpt:
     "-O3 --enable-simd --enable-relaxed-simd --enable-mutable-globals --enable-bulk-memory --enable-nontrapping-float-to-int",
 };
-
-function parseArgs(argv) {
-  const opts = { ...PRODUCTION_DEFAULTS, name: null, ref: null };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    switch (arg) {
-      case "--ref":
-        opts.ref = argv[++i];
-        break;
-      case "--opt-level":
-        opts.optLevel = argv[++i];
-        break;
-      case "--lto":
-        opts.lto = argv[++i];
-        break;
-      case "--codegen-units":
-        opts.codegenUnits = argv[++i];
-        break;
-      case "--rustflags":
-        opts.rustflags = argv[++i];
-        break;
-      case "--wasm-opt":
-        opts.wasmOpt = argv[++i];
-        break;
-      case "--no-wasm-opt":
-        opts.wasmOpt = null;
-        break;
-      default:
-        if (arg.startsWith("--") || opts.name) {
-          throw new Error(`Unexpected argument: ${arg}`);
-        }
-        opts.name = arg;
-    }
-  }
-  if (!opts.name || !/^[\w-]+$/.test(opts.name)) {
-    throw new Error(
-      "Usage: node src/build.mjs <name> [--opt-level ...] [--lto ...] " +
-        "[--codegen-units ...] [--rustflags ...] [--wasm-opt ...] [--no-wasm-opt]",
-    );
-  }
-  return opts;
-}
 
 function toolVersion(command, args) {
   try {
@@ -215,5 +174,18 @@ function buildVariantFrom(opts, sourceCrateDir, sourceSha) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  buildVariant(parseArgs(process.argv.slice(2)));
+  const usage =
+    "Usage: node src/build.mjs <name> [--ref ...] [--opt-level ...] [--lto ...] " +
+    "[--codegen-units ...] [--rustflags ...] [--wasm-opt ...] [--no-wasm-opt]";
+  const settings = Object.entries(PRODUCTION_DEFAULTS);
+  const opts = parseArgs(
+    {
+      ...Object.fromEntries(settings.map(([name, value]) => [name, [String, value]])),
+      ref: [String],
+      noWasmOpt: [Boolean, false],
+    },
+    { positional: "name", required: ["name"], usage },
+  );
+  if (!/^[\w-]+$/.test(opts.name)) throw new Error(usage);
+  buildVariant(opts.noWasmOpt ? { ...opts, wasmOpt: null } : opts);
 }

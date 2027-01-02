@@ -1,9 +1,8 @@
 import type MandelbrotMap from "./MandelbrotMap";
-import type { RenderFrame } from "./RegionRenderer";
+import type { RenderOptions } from "./RegionRenderer";
 import { maths } from "./maths";
-import { buildPaletteCdf, measureRender } from "./TileCache";
 import { renderSettingsFingerprint, standaloneColoring } from "./config";
-import type { ColoringOptions, TileRect } from "./protocol";
+import type { TileRect } from "./protocol";
 import { FULL_SET_ZOOM } from "./magnification";
 
 // The panel canvas renders at its laid-out CSS size times the display's
@@ -53,7 +52,7 @@ const MINIMAP_MAX_ITERATIONS = 200;
 // view's 2^-zoomOffset deep-zoom factor, overflowing f64 at depth; pinning
 // the origin at zero with no offset keeps the region's tile coordinates
 // small, exact, and independent of where the view is.
-const MINIMAP_FRAME: RenderFrame = {
+const MINIMAP_FRAME: RenderOptions = {
   originRe: "0",
   originIm: "0",
   zoomOffset: 0,
@@ -105,7 +104,7 @@ class MinimapView {
    * settings change, mode switch, panel reopen). The settings fingerprint
    * decides the cost: with the size and settings unchanged (the per-pan
    * case, and the tile layer's palette-window refits at depth, which the
-   * fingerprint excludes — see minimapColoring) this is a synchronous blit
+   * fingerprint excludes — see standaloneColoring) this is a synchronous blit
    * of the cached image plus the marker; otherwise a fresh render goes
    * through the worker pool. */
   refresh() {
@@ -130,28 +129,6 @@ class MinimapView {
     return { xMin, xMax, yMin, yMax, zoom };
   }
 
-  /** The coloring options for the minimap's render and recolor: the
-   * standalone profile with the minimap's own fit (see standaloneColoring in
-   * config.ts). In standard mode the minimap fits its own window to its own
-   * iteration range; the normalized modes (distance-estimate, atom-domain)
-   * color from fixed [0, 1] values and ignore the window entirely (see
-   * ColoringOptions in mandelbrot/src/lib.rs), and unlike the Julia
-   * thumbnail the minimap keeps their flags — it is a view of the Mandelbrot
-   * set itself, so it should match the on-screen rendering mode. Keeping the
-   * map's window out (in all modes) also keeps it out of the settings
-   * fingerprint, which is what makes the tile layer's per-pan window refits
-   * free for the minimap. */
-  private minimapColoring(
-    paletteCdf: Float32Array | null = null,
-    window?: { min: number; max: number },
-  ): ColoringOptions {
-    return standaloneColoring(this.map.config, {
-      keepMethodFlags: true,
-      paletteCdf,
-      window,
-    });
-  }
-
   /** The iteration cap the minimap renders with: the map's, up to
    * MINIMAP_MAX_ITERATIONS. */
   private maxIterations(): number {
@@ -165,7 +142,9 @@ class MinimapView {
   private settingsKey(): string {
     return renderSettingsFingerprint(
       { ...this.map.config, maxIterations: this.maxIterations() },
-      this.minimapColoring(),
+      // The method flags are kept, unlike the Julia thumbnail's: this is a view
+      // of the Mandelbrot set itself, so it matches the on-screen method.
+      standaloneColoring(this.map.config, { keepMethodFlags: true }),
     );
   }
 
@@ -193,40 +172,18 @@ class MinimapView {
         this.tileRect(),
         size,
         size,
-        standardMode,
-        MINIMAP_FRAME,
-        undefined,
-        // Render pixels per laid-out CSS pixel, so a high-DPI panel draws
-        // the distance-estimate boundary at the same weight as a 1x one.
-        size / (this.canvas.clientWidth || THUMBNAIL_FALLBACK_CSS_PX),
-        this.maxIterations(),
+        {
+          ...MINIMAP_FRAME,
+          includeValues: standardMode,
+          // Render pixels per laid-out CSS pixel, so a high-DPI panel draws
+          // the distance-estimate boundary at the same weight as a 1x one.
+          pixelRatio:
+            size / (this.canvas.clientWidth || THUMBNAIL_FALLBACK_CSS_PX),
+          maxIterations: this.maxIterations(),
+        },
       );
-
-      // The minimap's own palette fit: the same center-weighted percentile
-      // window the tile layer fits to the view, over the minimap's pixels.
-      // It can only miss for an all-interior render, which the full-set
-      // framing never is; the plain config-palette image is the nominal
-      // fallback. At any nonzero color-mapping strength the minimap likewise
-      // builds its own equalization CDF from this render over the fitted
-      // window — the map's viewport-global table describes the view's
-      // distribution, not the full set's.
-      let image = response.image;
-      if (standardMode && response.values) {
-        const stats = measureRender(response, size, size);
-        if (stats) {
-          const cdf = buildPaletteCdf(
-            stats,
-            stats.fitted,
-            this.map.config.histogramColoring / 100,
-          );
-          image = await this.map.regionRenderer.recolor(
-            response.values,
-            this.minimapColoring(cdf, stats.fitted),
-          );
-        }
-      }
       const bitmap = await createImageBitmap(
-        new ImageData(Uint8ClampedArray.from(image), size, size),
+        await this.map.regionRenderer.fitThumbnail(response, size, true),
       );
       // A newer render (or a pool re-creation that resolved out of order)
       // supersedes this one.

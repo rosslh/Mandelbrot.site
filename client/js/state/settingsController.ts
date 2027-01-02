@@ -28,14 +28,14 @@ import { isValidDecimalCoordinate } from "../decimalCoordinate";
 import { zoomFromMagnification } from "../magnification";
 
 export type ResetSpec = {
-  buttonId: string;
+  title: string;
   configKeys: Array<keyof MandelbrotConfig>;
-  specialHandling?: (map: MandelbrotMap) => void;
+  // Whether the settings differ from the initial ones, where comparing the
+  // keys' values would not tell.
   checkDiff?: (map: MandelbrotMap) => boolean;
-  // Applies the reset visually. Defaults to a full re-render; sections whose
-  // settings only affect coloring repaint the tiles in place instead.
-  // Receives the keys that actually differed before the reset.
-  apply?: (
+  // Applies the reset visually. Receives the keys that actually differed
+  // before it.
+  apply: (
     map: MandelbrotMap,
     changedKeys: Array<keyof MandelbrotConfig>,
   ) => void;
@@ -48,15 +48,6 @@ export function settingSpec<S extends SettingSpec = SettingSpec>(
   key: keyof MandelbrotConfig,
 ): S {
   return specByKey.get(key) as S;
-}
-
-/** The reset behavior wired to the given summary reset button. */
-export function resetSpec(buttonId: string): ResetSpec {
-  const spec = RESET_SPECS.find((reset) => reset.buttonId === buttonId);
-  if (!spec) {
-    throw new Error(`Unknown reset button: ${buttonId}`);
-  }
-  return spec;
 }
 
 /** Routes a settings change to the cheapest way of making it visible:
@@ -104,9 +95,7 @@ export function parseNumberValue(
   spec: NumberSpec,
   raw: string,
 ): number {
-  const parsedValue = spec.allowFraction
-    ? Number.parseFloat(raw)
-    : Number.parseInt(raw, 10);
+  const parsedValue = Number.parseInt(raw, 10);
   if (isNaN(parsedValue) || parsedValue < spec.min || parsedValue > spec.max) {
     return map.config[spec.key];
   }
@@ -276,9 +265,10 @@ export function isAtInitialView(map: MandelbrotMap): boolean {
   );
 }
 
-export const RESET_SPECS: ResetSpec[] = [
-  {
-    buttonId: "resetRender",
+/** The panels' reset buttons, by element id. */
+export const RESET_SPECS = {
+  resetRender: {
+    title: "Reset render settings",
     configKeys: [
       "maxIterations",
       "power",
@@ -307,14 +297,14 @@ export const RESET_SPECS: ResetSpec[] = [
       }
     },
   },
-  {
-    buttonId: "resetColorPalette",
+  resetColorPalette: {
+    title: "Reset color palette",
     configKeys: ["palette", "colorDensity", "paletteOffset", "reverseColors"],
     // All color-only settings: repaint in place, no re-render.
     apply: (map) => map.applyColorSettings(),
   },
-  {
-    buttonId: "resetColorMapping",
+  resetColorMapping: {
+    title: "Reset color mapping",
     configKeys: [
       "coloringMethod",
       "smoothColoring",
@@ -322,11 +312,8 @@ export const RESET_SPECS: ResetSpec[] = [
       "paletteAutoFit",
       "histogramColoring",
     ],
-    specialHandling: (map) => {
-      // Reset paletteMaxIter based on the current iteration cap
-      map.config.paletteMaxIter = map.config.maxIterations;
-    },
     apply: (map, changedKeys) => {
+      map.config.paletteMaxIter = map.config.maxIterations;
       // The coloring method and smooth coloring are baked into the cached
       // escape values, so resetting either needs a full re-render (which
       // re-fits the range once the tiles load).
@@ -363,8 +350,8 @@ export const RESET_SPECS: ResetSpec[] = [
       );
     },
   },
-  {
-    buttonId: "resetAdjustColors",
+  resetAdjustColors: {
+    title: "Reset color adjustments",
     configKeys: [
       "colorSpace",
       "shiftHueAmount",
@@ -374,8 +361,8 @@ export const RESET_SPECS: ResetSpec[] = [
     // All color-only settings: repaint in place, no re-render.
     apply: (map) => map.applyColorSettings(),
   },
-  {
-    buttonId: "resetLocation",
+  resetLocation: {
+    title: "Reset location",
     configKeys: ["re", "im", "zoom"],
     apply: (map) => {
       map.refresh(true);
@@ -383,7 +370,7 @@ export const RESET_SPECS: ResetSpec[] = [
     },
     checkDiff: (map) => !isAtInitialView(map),
   },
-];
+} satisfies Record<string, ResetSpec>;
 
 /** Whether a panel's reset button should show: its settings have diverged
  * from the initial config. Reads the config signals reactively for use in
@@ -397,8 +384,8 @@ export function isResetVisible(map: MandelbrotMap, reset: ResetSpec): boolean {
   );
 }
 
-/** Applies a panel's reset: restores its keys to the initial config, runs
- * its special handling, and applies the visual effect. */
+/** Applies a panel's reset: restores its keys to the initial config, and
+ * applies the visual effect. */
 export function resetPanel(map: MandelbrotMap, reset: ResetSpec) {
   const changedKeys = reset.configKeys.filter(
     (key) => map.config[key] !== map.initialConfig[key],
@@ -411,12 +398,7 @@ export function resetPanel(map: MandelbrotMap, reset: ResetSpec) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       (map.config as any)[key] = map.initialConfig[key];
     }
-    reset.specialHandling?.(map);
   });
 
-  if (reset.apply) {
-    reset.apply(map, changedKeys);
-  } else {
-    map.refresh();
-  }
+  reset.apply(map, changedKeys);
 }

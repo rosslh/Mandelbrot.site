@@ -223,9 +223,6 @@ including the tier reported to tierOverlay.
   - `gpu-truth` (BigInt arbiter when the GPU and the anchor disagree);
   - `gpu-dispatch` (the slowest tiles in coverage, alone and with 7 at once;
     run it after any kernel or job-size change);
-  - `gpu-periodicity` (G3 prototype loop and Mariani configs, timed and
-    output-checked against no periodicity; `--pool 7` for production's
-    one-device-per-worker shape, `--deep` for the z36–z48 grids);
   - `lane-check`, the whole-view check: the built app draws each view with all
     seven workers on the GPU and again on the CPU, and the check fails if the
     CPU had to redraw a tile or the pictures differ in structure. Run it after
@@ -702,8 +699,8 @@ policy above. Replace these estimates with measurements as items run.
   setting 2026-12-29** (LOG) for z46–z60, and from z0 since 2026-12-30. What
   is left is at the end of this item; the rest is how it got here.
   **Prototype measured
-  2026-11-15 (LOG):** `bench/page/gpu-perturb.js`, gated with `gpu-check
-  --module`, uses a BigInt orbit in JS, stored as f32 hi+lo. A hi-only
+  2026-11-15 (LOG):** the prototype (since deleted), gated with
+  `gpu-check --module`, used a BigInt orbit in JS, stored as f32 hi+lo. A hi-only
   orbit shifts whole tiles one way, because Z_n's rounding is common to
   every pixel. **The lo part is needed only in the multiplier 2Z + dz**
   (2026-11-16: dropping it from z = Z + dz keeps every verdict and
@@ -755,8 +752,7 @@ policy above. Replace these estimates with measurements as items run.
   faster), so use it where the truth tier judges. Residuals: a parabolic
   (cusp) drift class (hold-z43-a5595821, where split leans and plain f32
   does not), four other z33–z44 views, and z14–z15 near the lower bound.
-  `src/perturb-emulate.mjs` reproduces the GPU's sign counts on the CPU:
-  try it first on any new bias. **Ported to the client lane 2026-11-19
+  **Ported to the client lane 2026-11-19
   (LOG), switched off:** `client/js/gpuPerturb.js`, routed by gpu.js for
   pixel spacing 2^-65.5..2^-37.5 (z33–z60 at 200 px), reachable only via
   `?lane=gpu`. Its output equals the prototype's (split, `[20]` blocks) on

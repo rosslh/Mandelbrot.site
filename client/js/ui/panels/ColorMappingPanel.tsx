@@ -1,42 +1,30 @@
 import type { JSX } from "preact";
 import { useEffect, useRef } from "preact/hooks";
-import { useSignalEffect } from "@preact/signals";
-import { CheckboxSpec, SelectSpec, SliderSpec } from "../../config";
-import { resetSpec, settingSpec } from "../../state/settingsController";
+import { useSignal, useSignalEffect } from "@preact/signals";
 import { useApp } from "../AppContext";
-import PaletteHistogramRenderer from "../PaletteHistogramRenderer";
-import { SettingCheckbox, SettingSelect, SettingSliderInput } from "../inputs";
-import { Panel, ResetButton } from "./Panel";
+import PaletteHistogramRenderer, {
+  histogramStats,
+  type HistogramView,
+} from "../PaletteHistogramRenderer";
+import { SettingCheckbox, SettingSelect, SettingSlider } from "../inputs";
+import { Panel } from "./Panel";
 
 /** The palette-range histogram (issue #49). The markup lives here; the
  * canvas painting, throttled pixel scans, and pointer-capture marker
- * dragging stay imperative in PaletteHistogramRenderer, wired up through
- * refs. */
+ * dragging stay imperative in PaletteHistogramRenderer, which reports what
+ * there is to show through `view`. */
 function PaletteHistogramPanel(): JSX.Element {
   const { map } = useApp();
-  const containerRef = useRef<HTMLDivElement>(null);
-  const canvasWrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const spinnerRef = useRef<HTMLDivElement>(null);
-  const statsListRef = useRef<HTMLDListElement>(null);
-  const minStatRef = useRef<HTMLElement>(null);
-  const maxStatRef = useRef<HTMLElement>(null);
-  const medianStatRef = useRef<HTMLElement>(null);
-  const interiorStatRef = useRef<HTMLElement>(null);
+  const view = useSignal<HistogramView>("loading");
   const rendererRef = useRef<PaletteHistogramRenderer | null>(null);
 
   useEffect(() => {
-    const renderer = new PaletteHistogramRenderer(map, {
-      container: containerRef.current!,
-      canvas: canvasRef.current!,
-      canvasWrap: canvasWrapRef.current!,
-      spinner: spinnerRef.current!,
-      statsList: statsListRef.current!,
-      minStat: minStatRef.current!,
-      maxStat: maxStatRef.current!,
-      medianStat: medianStatRef.current!,
-      interiorStat: interiorStatRef.current!,
-    });
+    const renderer = new PaletteHistogramRenderer(
+      map,
+      canvasRef.current!,
+      view,
+    );
     rendererRef.current = renderer;
     map.paletteHistogram = renderer;
     // Catches up on a size that was 0 while the panel, or in the compact
@@ -51,7 +39,7 @@ function PaletteHistogramPanel(): JSX.Element {
       renderer.destroy();
       rendererRef.current = null;
     };
-  }, [map]);
+  }, [map, view]);
 
   // Repaint when anything the histogram displays changes: its bound markers
   // track the palette window, an iteration-cap change resets the palette
@@ -67,46 +55,27 @@ function PaletteHistogramPanel(): JSX.Element {
     rendererRef.current?.update();
   });
 
+  // While the view's tiles are still rendering, the last-drawn bars stay up,
+  // dimmed beneath a spinner. The stats go at once: stale numbers read as
+  // current more easily than stale bars do.
+  const loading = view.value === "loading";
   return (
-    <div id="paletteHistogram" ref={containerRef}>
-      <div id="paletteHistogramCanvasWrap" ref={canvasWrapRef}>
+    <div id="paletteHistogram" class={loading ? "loading" : ""}>
+      <div id="paletteHistogramCanvasWrap" hidden={view.value === null}>
         <canvas
           id="paletteHistogramCanvas"
           ref={canvasRef}
           aria-label="Histogram of escape times in the current view, with bars tinted by their mapped palette color"
         ></canvas>
-        <div
-          id="paletteHistogramSpinner"
-          class="histogram-spinner"
-          ref={spinnerRef}
-          hidden
-        ></div>
+        <div class="histogram-spinner" hidden={!loading}></div>
       </div>
-      <dl id="paletteHistogramStats" ref={statsListRef}>
-        <div>
-          <dt>Min</dt>
-          <dd id="paletteStatMin" ref={minStatRef}>
-            –
-          </dd>
-        </div>
-        <div>
-          <dt>Max</dt>
-          <dd id="paletteStatMax" ref={maxStatRef}>
-            –
-          </dd>
-        </div>
-        <div>
-          <dt>Median</dt>
-          <dd id="paletteStatMedian" ref={medianStatRef}>
-            –
-          </dd>
-        </div>
-        <div>
-          <dt>In set</dt>
-          <dd id="paletteStatInterior" ref={interiorStatRef}>
-            –
-          </dd>
-        </div>
+      <dl hidden={loading || view.value === null}>
+        {histogramStats(view.value).map(([label, value]) => (
+          <div key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
       </dl>
     </div>
   );
@@ -126,47 +95,34 @@ export function ColorMappingPanel(): JSX.Element {
   const mappingHidden = map.store.signals.coloringMethod.value !== "standard";
 
   return (
-    <Panel
-      id="paletteRange"
-      summary={
-        <>
-          <span>Color mapping</span>
-          <ResetButton
-            spec={resetSpec("resetColorMapping")}
-            title="Reset color mapping"
-          />
-        </>
-      }
-    >
+    <Panel id="paletteRange" title="Color mapping" reset="resetColorMapping">
       <div class="input-wrapper single-line">
         <label for="coloringMethod">Coloring method</label>
-        <SettingSelect
-          spec={settingSpec<SelectSpec>("coloringMethod")}
-          required
-        >
+        <SettingSelect setting="coloringMethod" required>
           <option value="standard">Standard</option>
           <option value="distanceEstimate">Distance estimate</option>
           <option value="atomDomain">Atom domains</option>
         </SettingSelect>
       </div>
-      <div class="checkbox-wrapper" hidden={mappingHidden}>
-        <SettingCheckbox spec={settingSpec<CheckboxSpec>("smoothColoring")} />
-        <label for="smoothColoring">Smooth coloring</label>
-      </div>
-      <div class="input-wrapper" hidden={mappingHidden}>
-        <label for="histogramColoring">Histogram coloring</label>
-        <SettingSliderInput
-          spec={settingSpec<SliderSpec>("histogramColoring")}
-          min="0"
-          max="100"
-          step="1"
-          class="full-width"
-        />
-      </div>
-      <div class="checkbox-wrapper" hidden={mappingHidden}>
-        <SettingCheckbox spec={settingSpec<CheckboxSpec>("paletteAutoFit")} />
-        <label for="paletteAutoFit">Auto-fit range</label>
-      </div>
+      <SettingCheckbox
+        setting="smoothColoring"
+        label="Smooth coloring"
+        hidden={mappingHidden}
+      />
+      <SettingSlider
+        label="Histogram coloring"
+        hidden={mappingHidden}
+        setting="histogramColoring"
+        min="0"
+        max="100"
+        step="1"
+        class="full-width"
+      />
+      <SettingCheckbox
+        setting="paletteAutoFit"
+        label="Auto-fit range"
+        hidden={mappingHidden}
+      />
       <PaletteHistogramPanel />
     </Panel>
   );

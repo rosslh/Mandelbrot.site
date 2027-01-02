@@ -2,9 +2,7 @@ import * as L from "leaflet";
 import throttle from "lodash/throttle";
 import type MandelbrotMap from "../MandelbrotMap";
 import MinimapView, { thumbnailRenderSize } from "../MinimapView";
-import { buildPaletteCdf, measureRender } from "../TileCache";
 import { renderSettingsFingerprint, standaloneColoring } from "../config";
-import type { ColoringOptions } from "../protocol";
 import type { NavigatorMode } from "../state/uiState";
 import { lastInputWasTouch } from "../device";
 import { type Orbit, orbitAtPoint } from "../orbit";
@@ -82,9 +80,9 @@ export type NavigatorEngineOptions = {
  * does not flood the pool — and skipped entirely when `c` did not move enough
  * to change the image, which is every cursor move once the view is deeply
  * zoomed. The thumbnail runs its own palette auto-adjust, refitting the
- * window to its own iteration range on every render (see thumbnailColoring):
- * the map's window — auto-fit or manual — describes the view's iteration
- * counts, not the Julia set's. The orbit of `c` is drawn over it: the orbit
+ * window to its own iteration range on every render (see
+ * RegionRenderer.fitThumbnail): the map's window — auto-fit or manual —
+ * describes the view's iteration counts, not the Julia set's. The orbit of `c` is drawn over it: the orbit
  * lives in the thumbnail's own plane, whose fixed window holds it at any map
  * zoom. It is computed here rather than on the pool, so it follows every
  * cursor move over the last image.
@@ -267,25 +265,13 @@ class NavigatorEngine {
     return this.map.complexAtLatLngFloat(this.point);
   }
 
-  /** The coloring options the thumbnail's render and recolor use: the
-   * standalone profile with the thumbnail's own fit (see standaloneColoring
-   * in config.ts). The thumbnail runs its own auto-adjust, fitting the
-   * window to its own iteration range on every render — the map's window
-   * describes the viewport's iteration counts, which at depth dwarf the
-   * Julia set's shallow ones. The normalized modes (distance-estimate,
-   * atom-domain) are view techniques the escape-time thumbnail does not
-   * share, so their flags are dropped. */
-  private thumbnailColoring(
-    paletteCdf: Float32Array | null = null,
-    window?: { min: number; max: number },
-  ): ColoringOptions {
-    return standaloneColoring(this.map.config, { paletteCdf, window });
-  }
-
   /** Fingerprint of every setting that affects the thumbnail's pixels, so
    * render() can tell a settings change from a cursor move. */
   private settingsKey(): string {
-    return renderSettingsFingerprint(this.map.config, this.thumbnailColoring());
+    return renderSettingsFingerprint(
+      this.map.config,
+      standaloneColoring(this.map.config),
+    );
   }
 
   /** Renders the Julia thumbnail unless the panel is collapsed. Throttled so
@@ -325,47 +311,19 @@ class NavigatorEngine {
 
     const id = ++this.renderId;
     try {
-      const response = await this.map.regionRenderer.renderJulia(
-        re,
-        im,
+      const { regionRenderer } = this.map;
+      const image = await regionRenderer.fitThumbnail(
+        await regionRenderer.renderJulia(re, im, size),
         size,
-        true,
+        false,
       );
-      // The thumbnail's own auto-adjust: fit the palette window to this
-      // render's iteration range (the same center-weighted percentile fit
-      // the tile layer applies to the view) and recolor to it. The fit can
-      // only miss for an all-interior render, which a Julia thumbnail never
-      // is (its [-2, 2] frame always includes escaping exterior); the plain
-      // config-palette image is the nominal fallback. At any nonzero
-      // color-mapping strength the thumbnail likewise builds its own
-      // equalization CDF from this render's values over the fitted window —
-      // the map's viewport-global table describes the view's distribution,
-      // not the Julia set's.
-      let image = response.image;
-      const stats = measureRender(response, size, size);
-      if (stats && response.values) {
-        const cdf = buildPaletteCdf(
-          stats,
-          stats.fitted,
-          this.map.config.histogramColoring / 100,
-        );
-        image = await this.map.regionRenderer.recolor(
-          response.values,
-          this.thumbnailColoring(cdf, stats.fitted),
-        );
-      }
       // A newer render (or a pool re-creation that resolved out of order)
       // supersedes this one — as does a switch to the minimap, which now
       // owns the canvas.
       if (id !== this.renderId || this.mode !== "julia" || !this.ctx) {
         return;
       }
-      const imageData = new ImageData(
-        Uint8ClampedArray.from(image),
-        size,
-        size,
-      );
-      this.lastRender = { image: imageData, re, im, size, settingsKey };
+      this.lastRender = { image, re, im, size, settingsKey };
       this.paintJulia();
     } catch {
       // The pool was terminated by a re-render; the next scheduled render

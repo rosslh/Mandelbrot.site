@@ -1,27 +1,15 @@
 import * as L from "leaflet";
 import clamp from "lodash/clamp";
 import throttle from "lodash/throttle";
+import { h, render } from "preact";
 import type MandelbrotMap from "./MandelbrotMap";
 import { copyText, lastInputWasTouch } from "./device";
 import { addLongPressListener } from "./longPress";
+import { LOG10_2, scientificParts } from "./magnification";
 import { maths } from "./maths";
+import { CopyIcon } from "./ui/icons";
 
-const LOG10_2 = Math.log10(2);
-
-// Digits to superscript characters, for scientific-notation exponents.
-const SUPERSCRIPTS: Record<string, string> = {
-  "0": "⁰",
-  "1": "¹",
-  "2": "²",
-  "3": "³",
-  "4": "⁴",
-  "5": "⁵",
-  "6": "⁶",
-  "7": "⁷",
-  "8": "⁸",
-  "9": "⁹",
-  "-": "⁻",
-};
+const SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
 
 // Deep-zoom coordinates run to hundreds of digits, so displayed values are
 // trimmed to the decimals the cursor can distinguish (display_decimal_places)
@@ -36,10 +24,6 @@ const CURSOR_GAP_PX = 12;
 
 // Gap between the tooltip and a panel it would otherwise run beneath.
 const EDGE_GAP_PX = 8;
-
-// Octicon copy-16 (https://icon-sets.iconify.design/octicon/), matching the
-// copy button in the pinned-locations sidebar.
-const COPY_ICON = `<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path fill="currentColor" d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>`;
 
 // Minimum spacing between escape-time queries while the cursor moves. Each
 // query is a one-pixel render, so this mostly bounds worker-pool traffic
@@ -58,48 +42,30 @@ function formatIterations(count: number): string {
   return `${count.toLocaleString()} iteration${count === 1 ? "" : "s"}`;
 }
 
-/** Formats `value × 2^-zoomOffset` in scientific notation with a superscript
- * exponent, e.g. "+3.2×10⁻⁴⁵". The deep-zoom scale is folded into the base-10
- * exponent in log space, so tiny values that would underflow f64 (zoomOffset
+/** Formats 10^`log10` in scientific notation, e.g. "3.2×10⁻⁴⁵". */
+function formatScientific(log10: number): string {
+  const { mantissa, exponent } = scientificParts(log10, 2);
+  const superscript = String(exponent)
+    .replace("-", "⁻")
+    .replace(/\d/g, (digit) => SUPERSCRIPT_DIGITS[Number(digit)]);
+  return `${mantissa}×10${superscript}`;
+}
+
+/** Formats `value × 2^-zoomOffset` with its sign. The deep-zoom scale is
+ * applied in log space, so tiny values that would underflow f64 (zoomOffset
  * of hundreds) still render exactly. */
 function formatScaledOffset(value: number, zoomOffset: number): string {
   const sign = value < 0 ? "−" : "+";
-  if (value === 0) {
-    return `${sign}0`;
-  }
-
-  const log10 = Math.log10(Math.abs(value)) - zoomOffset * LOG10_2;
-  let exponent = Math.floor(log10);
-  let mantissa = Number((10 ** (log10 - exponent)).toPrecision(2));
-  if (mantissa >= 10) {
-    mantissa /= 10;
-    exponent += 1;
-  }
-
-  const superscript = String(exponent)
-    .split("")
-    .map((char) => SUPERSCRIPTS[char])
-    .join("");
-  return `${sign}${mantissa}×10${superscript}`;
+  return value === 0
+    ? `${sign}0`
+    : sign +
+        formatScientific(Math.log10(Math.abs(value)) - zoomOffset * LOG10_2);
 }
 
-/** Formats a positive distance in scientific notation with a superscript
- * exponent, e.g. "3.2×10⁻¹²". Distances span many orders of magnitude — from
- * order-1 far from the set to vanishingly small near the boundary at deep
- * zoom — so scientific notation is both honest and compact. */
-function formatDistance(value: number): string {
-  let exponent = Math.floor(Math.log10(value));
-  let mantissa = Number((value / 10 ** exponent).toPrecision(2));
-  if (mantissa >= 10) {
-    mantissa /= 10;
-    exponent += 1;
-  }
-
-  const superscript = String(exponent)
-    .split("")
-    .map((char) => SUPERSCRIPTS[char])
-    .join("");
-  return `${mantissa}×10${superscript}`;
+function createDiv(className = ""): HTMLDivElement {
+  const div = document.createElement("div");
+  div.className = className;
+  return div;
 }
 
 /** A cursor-following readout shown while ctrl is held over the fractal:
@@ -118,19 +84,19 @@ class PointTooltip {
   private map: MandelbrotMap;
   // Spans the part of the map clear of notches and the screen's edges; the
   // tooltip is placed within it.
-  private bounds: HTMLDivElement;
+  private bounds = createDiv("point-tooltip-bounds");
   // The inspected point, kept so that the tooltip can be placed again when
   // its content changes size.
   private anchor: L.Point | null = null;
-  private element: HTMLDivElement;
-  private reElement: HTMLDivElement;
-  private imElement: HTMLDivElement;
-  private offsetElement: HTMLDivElement;
-  private escapeTimeElement: HTMLDivElement;
-  private distanceElement: HTMLDivElement;
-  private periodElement: HTMLDivElement;
-  private copyButton: HTMLButtonElement;
-  private touchActions: HTMLDivElement;
+  private element = createDiv("overlay point-tooltip");
+  private reElement = createDiv("point-tooltip-coordinate");
+  private imElement = createDiv("point-tooltip-coordinate");
+  private offsetElement = createDiv("point-tooltip-offset");
+  private escapeTimeElement = createDiv();
+  private distanceElement = createDiv();
+  private periodElement = createDiv();
+  private copyButton = document.createElement("button");
+  private touchActions = createDiv("point-tooltip-actions");
   // The most recent mouse position over the map, so pressing ctrl shows the
   // tooltip without waiting for the next mousemove. Null while the cursor
   // is off the map.
@@ -146,19 +112,7 @@ class PointTooltip {
   constructor(map: MandelbrotMap) {
     this.map = map;
 
-    this.element = document.createElement("div");
-    this.element.className = "overlay point-tooltip";
     this.element.hidden = true;
-    this.reElement = document.createElement("div");
-    this.imElement = document.createElement("div");
-    this.reElement.className = "point-tooltip-coordinate";
-    this.imElement.className = "point-tooltip-coordinate";
-    this.offsetElement = document.createElement("div");
-    this.offsetElement.className = "point-tooltip-offset";
-    this.escapeTimeElement = document.createElement("div");
-    this.distanceElement = document.createElement("div");
-    this.periodElement = document.createElement("div");
-    this.copyButton = document.createElement("button");
     this.copyButton.type = "button";
     this.copyButton.className = "icon-button point-tooltip-copy";
     this.showCopied(false);
@@ -169,8 +123,6 @@ class PointTooltip {
       event.stopPropagation();
       void this.copyPinnedCoordinates();
     };
-    this.touchActions = document.createElement("div");
-    this.touchActions.className = "point-tooltip-actions";
     this.touchActions.hidden = true;
     this.touchActions.append(
       this.createTouchAction("Center point", (latLng) =>
@@ -203,8 +155,6 @@ class PointTooltip {
       this.periodElement,
       this.touchActions,
     );
-    this.bounds = document.createElement("div");
-    this.bounds.className = "point-tooltip-bounds";
     this.bounds.append(this.element);
     map.getContainer().appendChild(this.bounds);
 
@@ -251,8 +201,7 @@ class PointTooltip {
     // so a ctrl pin-click never collides with it.
     map.on("click", (event: L.LeafletMouseEvent) => {
       if (this.pinned) {
-        this.unpin();
-        this.hide();
+        this.dismiss();
       } else if (event.originalEvent.ctrlKey && !this.element.hidden) {
         this.pin(event.containerPoint, event.latlng);
       }
@@ -261,14 +210,12 @@ class PointTooltip {
     // mousemove re-shows the tooltip with fresh values. A pan or zoom also
     // strands a pinned tooltip on the wrong point, so drop it.
     map.on("movestart zoomstart resize", () => {
-      this.unpin();
-      this.hide();
+      this.dismiss();
     });
 
     window.addEventListener("keydown", (event) => {
       if (event.key === "Escape" && this.pinned) {
-        this.unpin();
-        this.hide();
+        this.dismiss();
         return;
       }
       if (
@@ -324,6 +271,11 @@ class PointTooltip {
     this.element.style.pointerEvents = "";
   }
 
+  private dismiss() {
+    this.unpin();
+    this.hide();
+  }
+
   private createTouchAction(
     label: string,
     act: (latLng: L.LatLng) => void,
@@ -334,8 +286,7 @@ class PointTooltip {
     button.textContent = label;
     button.onclick = () => {
       const latLng = this.pinned?.latLng;
-      this.unpin();
-      this.hide();
+      this.dismiss();
       if (latLng) {
         act(latLng);
       }
@@ -347,7 +298,7 @@ class PointTooltip {
     const title = copied ? "Copied" : "Copy coordinates";
     this.copyButton.title = title;
     this.copyButton.setAttribute("aria-label", title);
-    this.copyButton.innerHTML = copied ? "✓" : COPY_ICON;
+    render(copied ? "✓" : h(CopyIcon, null), this.copyButton);
   }
 
   private async copyPinnedCoordinates() {
@@ -482,61 +433,48 @@ class PointTooltip {
     const zoom = this.map.getZoom();
     const position = this.map.latLngToTilePosition(latLng, zoom);
 
-    this.map.regionRenderer
-      .escapeIterationsAtPoint(position, zoom)
-      .then((iterations) => {
-        if (id !== this.queryId || this.element.hidden) {
-          return;
+    const { regionRenderer } = this.map;
+    const showResult = async <T>(
+      result: Promise<T>,
+      show: (value: T) => void,
+    ) => {
+      try {
+        const value = await result;
+        if (id === this.queryId && !this.element.hidden) {
+          show(value);
         }
+      } catch {
+        // The pool was terminated by a re-render; the next hover retries.
+      }
+    };
+
+    void showResult(
+      regionRenderer.escapeIterationsAtPoint(position, zoom),
+      (iterations) => {
         this.escapeTimeElement.textContent =
           iterations === null
             ? `In set (>${formatIterations(this.map.config.maxIterations)})`
             : `Escape time: ${formatIterations(iterations)}`;
-      })
-      .catch(() => {
-        // The pool was terminated by a re-render; the next hover retries.
-      });
-
-    // The exterior distance estimate (#42): a scalar wasm loop with derivative
-    // tracking, a separate query from the escape-time one-pixel render. Hidden
-    // for in-set points, which have no exterior distance.
-    this.map.regionRenderer
-      .distanceToBoundaryAtPoint(position, zoom)
-      .then((distance) => {
-        if (id !== this.queryId || this.element.hidden) {
-          return;
-        }
-        if (distance === null) {
-          this.distanceElement.hidden = true;
-          return;
-        }
-        this.distanceElement.textContent = `Distance: ≈${formatDistance(distance)}`;
-        this.distanceElement.hidden = false;
-      })
-      .catch(() => {
-        // The pool was terminated by a re-render; the next hover retries.
-      });
-
-    // The attracting-cycle period (#39): a scalar wasm loop that settles the
-    // orbit then measures its cycle length. Only in-set points have a cycle,
-    // so the row stays hidden for exterior points (and other powers, which
-    // the wasm reports as no period).
-    this.map.regionRenderer
-      .periodAtPoint(position, zoom)
-      .then((period) => {
-        if (id !== this.queryId || this.element.hidden) {
-          return;
-        }
-        if (period === null) {
-          this.periodElement.hidden = true;
-          return;
-        }
-        this.periodElement.textContent = `Period: ${period.toLocaleString()}`;
-        this.periodElement.hidden = false;
-      })
-      .catch(() => {
-        // The pool was terminated by a re-render; the next hover retries.
-      });
+      },
+    );
+    // Hidden for in-set points, which have no exterior distance (#42).
+    void showResult(
+      regionRenderer.distanceToBoundaryAtPoint(position, zoom),
+      (distance) => {
+        this.distanceElement.hidden = distance === null;
+        this.distanceElement.textContent =
+          distance === null
+            ? ""
+            : `Distance: ≈${formatScientific(Math.log10(distance))}`;
+      },
+    );
+    // Only in-set points have an attracting cycle (#39), so the row stays
+    // hidden for exterior points, and for powers without a period readout.
+    void showResult(regionRenderer.periodAtPoint(position, zoom), (period) => {
+      this.periodElement.hidden = period === null;
+      this.periodElement.textContent =
+        period === null ? "" : `Period: ${period.toLocaleString()}`;
+    });
   }, QUERY_THROTTLE_MS);
 }
 

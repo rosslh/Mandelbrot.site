@@ -1,10 +1,8 @@
 import type { JSX } from "preact";
-import { CoordinateSpec, MagnificationSpec } from "../../config";
-import { resetSpec, settingSpec } from "../../state/settingsController";
 import { describeZoomScale } from "../../zoomScale";
 import { useApp } from "../AppContext";
-import { CoordinateInput, MagnificationInput } from "../inputs";
-import { Panel, ResetButton } from "./Panel";
+import { SettingTextInput } from "../inputs";
+import { Panel } from "./Panel";
 
 // The details id keeps its historical coordinates name: the open/closed
 // persistence is keyed by it, and the input ids (re, im, zoom) match the
@@ -14,29 +12,18 @@ export function LocationPanel(): JSX.Element {
   const description = describeZoomScale(map.store.signals.zoom.value);
 
   return (
-    <Panel
-      id="coordinates"
-      summary={
-        <>
-          <span>Location</span>
-          <ResetButton
-            spec={resetSpec("resetLocation")}
-            title="Reset location"
-          />
-        </>
-      }
-    >
+    <Panel id="coordinates" title="Location" reset="resetLocation">
       <div class="input-wrapper">
         <label for="re">Center (Re)</label>
-        <CoordinateInput spec={settingSpec<CoordinateSpec>("re")} />
+        <SettingTextInput setting="re" />
       </div>
       <div class="input-wrapper">
         <label for="im">Center (Im)</label>
-        <CoordinateInput spec={settingSpec<CoordinateSpec>("im")} />
+        <SettingTextInput setting="im" />
       </div>
       <div class="input-wrapper">
         <label for="zoom">Magnification</label>
-        <MagnificationInput spec={settingSpec<MagnificationSpec>("zoom")} />
+        <SettingTextInput setting="zoom" />
       </div>
       <p class="secondary" id="zoomScaleCaption" hidden={description === null}>
         {description ?? ""}

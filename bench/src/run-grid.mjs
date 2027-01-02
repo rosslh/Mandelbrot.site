@@ -28,70 +28,14 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname, cpus, platform, arch } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { caseToWasmArgs, pathwayFor, validateCase } from "./normalize.mjs";
+import { list, parseArgs, path, viewport } from "./args.mjs";
+import { caseToWasmArgs, pathwayFor, validateCase, visibleTiles } from "./normalize.mjs";
 import { readVariantMeta, startSession } from "./session.mjs";
 import { median, mad } from "./stats.mjs";
 
 const benchDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Leaflet CSS tile size (MandelbrotLayer: tileSize: 200).
-const LAYOUT_TILE_PX = 200;
-
-function parseArgs(argv) {
-  const opts = {
-    variants: null,
-    corpus: join(benchDir, "corpus", "grid-regression.json"),
-    filter: null,
-    viewport: { width: 1600, height: 900 },
-    pool: null, // null = production sizing, decided in the page
-    rounds: 5,
-    warmup: 1,
-    out: null,
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--variants") opts.variants = argv[++i].split(",");
-    else if (arg === "--corpus") opts.corpus = resolve(argv[++i]);
-    else if (arg === "--filter") opts.filter = argv[++i];
-    else if (arg === "--viewport") {
-      const [w, h] = argv[++i].split("x").map(Number);
-      opts.viewport = { width: w, height: h };
-    } else if (arg === "--pool") opts.pool = Number(argv[++i]);
-    else if (arg === "--rounds") opts.rounds = Number(argv[++i]);
-    else if (arg === "--warmup") opts.warmup = Number(argv[++i]);
-    else if (arg === "--out") opts.out = resolve(argv[++i]);
-    else throw new Error(`Unexpected argument: ${arg}`);
-  }
-  if (!opts.variants || opts.variants.length === 0) {
-    throw new Error("Usage: node src/run-grid.mjs --variants a[,b,...] [options]");
-  }
-  return opts;
-}
-
-// The view is centered on the origin point, whose fractional tile coordinate
-// at tile_zoom is 0.64 * 2^tile_zoom on both axes (see normalize.mjs /
-// get_mandelbrot_image_precise docs). Leaflet creates every tile whose 200px
-// square intersects the viewport rectangle around that center, and queues
-// them sorted by distance from the center — replicate that order, since it
-// affects how tiles pack onto the pool.
-function visibleTiles(tileZoom, viewport) {
-  const center = 0.64 * 2 ** tileZoom;
-  const halfX = viewport.width / (2 * LAYOUT_TILE_PX);
-  const halfY = viewport.height / (2 * LAYOUT_TILE_PX);
-  const tiles = [];
-  for (let y = Math.floor(center - halfY); y <= Math.floor(center + halfY); y++) {
-    for (let x = Math.floor(center - halfX); x <= Math.floor(center + halfX); x++) {
-      tiles.push({ x, y });
-    }
-  }
-  tiles.sort(
-    (a, b) =>
-      (a.x + 0.5 - center) ** 2 +
-      (a.y + 0.5 - center) ** 2 -
-      ((b.x + 0.5 - center) ** 2 + (b.y + 0.5 - center) ** 2),
-  );
-  return tiles;
-}
 
 // caseToWasmArgs builds the 21-arg call for the origin tile; per grid tile we
 // only swap the tile-rect bounds (args[2..5] = xMin, xMax, yMin, yMax).
@@ -202,7 +146,22 @@ function formatGridComparison(output) {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const opts = parseArgs(
+    {
+      variants: [list],
+      corpus: [path, join(benchDir, "corpus", "grid-regression.json")],
+      filter: [String],
+      viewport: [viewport, { width: 1600, height: 900 }],
+      pool: [Number], // null = production sizing, decided in the page
+      rounds: [Number, 5],
+      warmup: [Number, 1],
+      out: [path],
+    },
+    {
+      required: ["variants"],
+      usage: "Usage: node src/run-grid.mjs --variants a[,b,...] [options]",
+    },
+  );
   const corpus = JSON.parse(readFileSync(opts.corpus, "utf8"));
   let cases = corpus.cases;
   if (opts.filter) {

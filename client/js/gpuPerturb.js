@@ -1,6 +1,6 @@
 /* global GPUBufferUsage, GPUMapMode, GPUShaderStage */
 // WebGPU perturbation kernel (backlog G3): renders deep tiles for gpu.js.
-// Ported from the bench prototype bench/page/gpu-perturb.js with the options
+// Ported from a bench prototype, since deleted, with the options
 // its verdicts were taken on (bench/LOG.md 2026-11-16..18): plain-f32 pixel
 // deltas around a reference orbit, the `split` multiplier step, branchless
 // Brent periodicity in the ring waves, and the shallow Mariani-Silver block
