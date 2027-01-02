@@ -1885,7 +1885,7 @@ fn shared_jumps_match_pixels_iterated_alone() {
             48,
             50000,
             130,
-            90,
+            700,
         ),
         (
             "-1.3778495543648615",

@@ -19,7 +19,7 @@ use num::complex::Complex64;
 
 /// Highest power of the offset that is kept.
 const DEGREE: usize = 16;
-/// Blocks are not split further once their shorter side is this many pixels.
+/// Blocks are not split further once both sides are at most this many pixels.
 /// Smaller blocks cost about as much to iterate as their pixels do, and more
 /// inside the set, where most pixels are filled in without being iterated.
 const MIN_BLOCK: usize = 32;
@@ -62,20 +62,32 @@ impl Area {
         ((self.width - 1) as f64 / 2.0).hypot((self.height - 1) as f64 / 2.0)
     }
 
-    fn quarters(&self) -> [Area; 4] {
-        let (left, top) = (self.width / 2, self.height / 2);
-        let part = |right: bool, bottom: bool| Area {
-            column: self.column + if right { left } else { 0 },
-            row: self.row + if bottom { top } else { 0 },
-            width: if right { self.width - left } else { left },
-            height: if bottom { self.height - top } else { top },
+    fn is_leaf(&self) -> bool {
+        self.width.max(self.height) <= MIN_BLOCK
+    }
+
+    /// Four quarters, or two halves of an area much longer than it is wide.
+    fn parts(&self) -> Vec<Area> {
+        let halves = |start: usize, length: usize, other: usize| {
+            if 2 * length > other {
+                let middle = start + length / 2;
+                vec![(start, length / 2), (middle, length - length / 2)]
+            } else {
+                vec![(start, length)]
+            }
         };
-        [
-            part(false, false),
-            part(true, false),
-            part(false, true),
-            part(true, true),
-        ]
+        let rows = halves(self.row, self.height, self.width);
+        halves(self.column, self.width, self.height)
+            .into_iter()
+            .flat_map(|(column, width)| {
+                rows.iter().map(move |&(row, height)| Area {
+                    column,
+                    row,
+                    width,
+                    height,
+                })
+            })
+            .collect()
     }
 }
 
@@ -264,7 +276,8 @@ pub struct SharedJumps {
 
 impl SharedJumps {
     /// `dc_at` gives the offset from the reference point at fractional pixel
-    /// positions. `None` for an image a single pixel wide or high.
+    /// positions. `None` for an image a single pixel wide or high, or one that
+    /// covers no area.
     pub fn new(
         orbit: &[(f64, f64)],
         dc_at: impl Fn(f64, f64) -> Complex64,
@@ -291,6 +304,9 @@ impl SharedJumps {
             height,
         };
         let (dc, radius) = place(&area);
+        if !radius.is_normal() {
+            return None;
+        }
         let mut polynomial = Polynomial {
             re: [0.0; DEGREE],
             im: [0.0; DEGREE],
@@ -317,10 +333,10 @@ impl SharedJumps {
         while let Some(mut block) = pending.pop() {
             block.run(orbit, max_iterations, escape_radius);
             let area = block.area;
-            if block.iterations < max_iterations && area.width.min(area.height) > MIN_BLOCK {
-                for quarter in area.quarters() {
-                    let (dc, radius) = place(&quarter);
-                    pending.push(block.part(orbit, quarter, dc, radius));
+            if block.iterations < max_iterations && !area.is_leaf() {
+                for part in area.parts() {
+                    let (dc, radius) = place(&part);
+                    pending.push(block.part(orbit, part, dc, radius));
                 }
                 continue;
             }
