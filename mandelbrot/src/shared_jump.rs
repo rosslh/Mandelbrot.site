@@ -18,7 +18,7 @@
 use num::complex::Complex64;
 
 /// Highest power of the offset that is kept.
-const DEGREE: usize = 16;
+const DEGREE: usize = 12;
 /// Blocks are not split further once both sides are at most this many pixels.
 /// Smaller blocks cost about as much to iterate as their pixels do, and more
 /// inside the set, where most pixels are filled in without being iterated.
@@ -27,11 +27,6 @@ const MIN_BLOCK: usize = 32;
 /// much again after each split. 2^-10 made a visible difference to one view
 /// with a budget of a million iterations (bench/LOG.md, 2027-01-02).
 const MAX_SHIFT: f64 = 1.0 / 65536.0;
-/// Blocks stop sharing when their center comes this close to 0, in units of how
-/// far they have spread. Where a pixel's value passes 0, its neighbors' values
-/// all but coincide with it, so an error that is small for the block as a whole
-/// is large there: it can erase a minibrot a few pixels wide.
-const CLEARANCE: f64 = 2.0;
 /// Coefficients smaller than this are zeroed, which keeps every product out of
 /// the subnormal range, where some processors are many times slower. They are
 /// too small to matter: no block is narrower than about 2^-249.
@@ -120,13 +115,26 @@ struct Block {
     level: u32,
 }
 
-/// The polynomial of `(z + p)^2 - z^2 + radius * u`, the sizes of the terms it
-/// drops, and how far the old and the new polynomial reach from the center.
+/// One iteration of a polynomial.
+struct Step {
+    polynomial: Polynomial,
+    /// Bound on the terms this step dropped.
+    dropped: f64,
+    /// How far from the center's value the block's values lie, at most: before
+    /// the step, and after it.
+    old_reach: f64,
+    reach: f64,
+    /// How fast the values change with `u` where they change the least, at
+    /// least. Not above 0 if two places in the block may share a value.
+    slope: f64,
+}
+
+/// The polynomial of `(z + p)^2 - z^2 + radius * u`.
 ///
 /// Kept out of line so that V8 can swap in the optimized version between two
 /// calls: a block's whole run is a single call to `Block::run`.
 #[inline(never)]
-fn next_polynomial(p: &Polynomial, z: Complex64, radius: f64) -> (Polynomial, f64, f64, f64) {
+fn next_polynomial(p: &Polynomial, z: Complex64, radius: f64) -> Step {
     let (two_re, two_im) = (2.0 * z.re, 2.0 * z.im);
     let mut re = [0.0; DEGREE];
     let mut im = [0.0; DEGREE];
@@ -159,16 +167,31 @@ fn next_polynomial(p: &Polynomial, z: Complex64, radius: f64) -> (Polynomial, f6
         sizes[k] = p.re[k].abs() + p.im[k].abs();
     }
     let mut dropped = 0.0;
-    let mut tail = 0.0;
+    let mut old_reach = 0.0;
     for i in 0..DEGREE {
-        tail += sizes[DEGREE - 1 - i];
-        dropped += sizes[i] * tail;
+        old_reach += sizes[DEGREE - 1 - i];
+        dropped += sizes[i] * old_reach;
     }
-    let mut reach = 0.0;
-    for k in 0..DEGREE {
-        reach += re[k].abs() + im[k].abs();
+    let first = length(Complex64::new(re[0], im[0]));
+    let mut reach = first;
+    let mut slope = first;
+    for k in 1..DEGREE {
+        let size = re[k].abs() + im[k].abs();
+        reach += size;
+        slope -= (k + 1) as f64 * size;
     }
-    (Polynomial { re, im }, dropped, tail, reach)
+    Step {
+        polynomial: Polynomial { re, im },
+        dropped,
+        old_reach,
+        reach,
+        slope,
+    }
+}
+
+/// `norm_sqr` is exact enough here, and unlike `norm` needs no libm call.
+fn length(z: Complex64) -> f64 {
+    z.norm_sqr().sqrt()
 }
 
 impl Block {
@@ -176,31 +199,29 @@ impl Block {
     /// escape, or the budget is spent.
     fn run(&mut self, orbit: &[(f64, f64)], max_iterations: u32, escape_radius: f64) {
         let last_index = orbit.len() - 1;
-        // `reach / area.radius()` is about how far apart neighbors are.
+        // `slope / area.radius()` is how far apart the closest neighbors are.
+        // Comparing the error with the block's whole reach instead is not
+        // enough: near a minibrot's center, neighbors' values all but coincide,
+        // and an error that is small for the block can erase the minibrot.
         let allowed = MAX_SHIFT * f64::from(self.level + 1) / self.area.radius();
         while self.iterations < max_iterations {
-            let (next, newly_dropped, old_reach, reach) =
-                next_polynomial(&self.polynomial, self.z, self.radius);
-            let distance = self.z.norm_sqr().sqrt();
-            if distance < CLEARANCE * old_reach {
-                return;
-            }
+            let next = next_polynomial(&self.polynomial, self.z, self.radius);
             // The error grows like any small offset does: by 2z, which differs
             // from the center's wherever the block has spread out.
-            let dropped = 2.0 * (distance + old_reach) * self.dropped + newly_dropped;
+            let dropped = 2.0 * (length(self.z) + next.old_reach) * self.dropped + next.dropped;
 
             let (ref_re, ref_im) = orbit[self.index];
             let mut dz = (Complex64::new(2.0 * ref_re, 2.0 * ref_im) + self.dz) * self.dz + self.dc;
             let mut index = self.index + 1;
             let z = Complex64::new(orbit[index].0 + dz.re, orbit[index].1 + dz.im);
-            if dropped > allowed * reach || z.norm_sqr().sqrt() + reach >= escape_radius {
+            if dropped > allowed * next.slope || length(z) + next.reach >= escape_radius {
                 return;
             }
             if index == last_index || z.norm_sqr() < dz.norm_sqr() {
                 dz = z;
                 index = 0;
             }
-            self.polynomial = next;
+            self.polynomial = next.polynomial;
             self.dropped = dropped;
             self.dz = dz;
             self.z = z;
@@ -302,7 +323,7 @@ impl SharedJumps {
             let (column, row) = area.center();
             let center = dc_at(column, row);
             let corner = dc_at(area.column as f64, area.row as f64);
-            (center, (corner - center).norm_sqr().sqrt())
+            (center, length(corner - center))
         };
 
         let area = Area {

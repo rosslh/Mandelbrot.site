@@ -2006,3 +2006,60 @@ fn shared_jumps_keep_tiny_minibrots() {
     }
     assert!(pixels_inside > 10, "the minibrot is in view");
 }
+
+/// Compares shared with unshared iteration on every view in a file, one
+/// `name<tab>re<tab>im<tab>zoom<tab>iterations` a line (bench/LOG.md,
+/// 2027-01-02). Pixels that change sides should do so about as often each way:
+/// `skew` is the imbalance in standard deviations.
+///
+/// `SIZE=200 VIEWS=views.tsv cargo test --release shared_jumps_probe --
+/// --ignored --nocapture`
+#[test]
+#[ignore]
+fn shared_jumps_probe() {
+    use rayon::prelude::*;
+    let text = std::fs::read_to_string(std::env::var("VIEWS").unwrap()).unwrap();
+    let size: usize = std::env::var("SIZE").map_or(64, |size| size.parse().unwrap());
+    let corner = (0.64 * 4096.0_f64).floor();
+    let mut reports: Vec<(f64, String)> = text
+        .par_lines()
+        .map(|line| {
+            let fields: Vec<&str> = line.split('\t').collect();
+            let zoom: u32 = fields[3].parse().unwrap();
+            let budget: u32 = fields[4].parse().unwrap();
+            let frame = PerturbedFrame::new(
+                fields[1],
+                fields[2],
+                corner,
+                corner + 1.0,
+                corner,
+                corner + 1.0,
+                12,
+                zoom - 12,
+                size,
+                size,
+                budget,
+                2,
+                3.0,
+            )
+            .unwrap();
+            let (mut entered, mut left) = (0.0, 0.0);
+            for (pixel, shared) in frame.compute_all(size, size).iter().enumerate() {
+                let alone = frame.escape_iterations(pixel % size, pixel / size);
+                match (alone.0 == budget, shared.0 == budget) {
+                    (false, true) => entered += 1.0,
+                    (true, false) => left += 1.0,
+                    _ => {}
+                }
+            }
+            let skew = (entered - left) / f64::max(entered + left, 1.0).sqrt();
+            let report =
+                format!("{line}: {entered} now inside, {left} now outside, skew {skew:.1}");
+            (skew.abs(), report)
+        })
+        .collect();
+    reports.sort_by(|a, b| b.0.total_cmp(&a.0));
+    for (_, report) in reports.iter().take(20) {
+        println!("{report}");
+    }
+}
