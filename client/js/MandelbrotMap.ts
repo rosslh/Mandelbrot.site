@@ -28,6 +28,7 @@ import {
   TileRenderPayload,
   WarmupKernel,
 } from "./protocol";
+import { latestOnly } from "./latestOnly";
 import { loadMaths, maths } from "./maths";
 import { drawTierOverlay } from "./tierOverlay";
 import { gpuLimit, prefersGpu } from "./gpuSupport";
@@ -279,7 +280,7 @@ class MandelbrotMap extends L.Map {
     this.on("zoomstart", () => {
       // A recolor pass fitted to the outgoing zoom must not keep painting
       // the retained tiles shown during the transition.
-      this.recolorGeneration += 1;
+      this.cancelRecoloring();
       this.applyDetectedPaletteRange();
     });
     this.on("zoomend", () => {
@@ -574,33 +575,46 @@ class MandelbrotMap extends L.Map {
   /** Recolors every cached on-screen tile in place with the current color
    * and palette settings — an O(pixels) pass over the cached escape values,
    * with no escape-time recomputation. */
-  private async recolorVisibleTiles(): Promise<void> {
-    const generation = ++this.recolorGeneration;
+  private recolorVisibleTiles = latestOnly(async () => {
+    const generation = this.recolorGeneration;
     const tiles = this.tileCache.tilesAtZoom(this.getZoom());
 
     this.activeRecolorPasses += 1;
     this.updateLoadingSpinner();
-    try {
-      await this.recolorTiles(tiles, generation);
-    } finally {
+    const finish = () => {
       this.activeRecolorPasses -= 1;
       this.updateLoadingSpinner();
+    };
+
+    const repaints = await this.recolorTiles(tiles);
+    // A zoom or a full re-render canceled this pass.
+    if (generation !== this.recolorGeneration) {
+      finish();
+      return;
     }
+    // Takes over from a fade still under way. Not awaited, so that the next
+    // pass can take over from this one in turn.
+    this.recolorGeneration += 1;
+    void this.crossfadeTiles(repaints, this.recolorGeneration).finally(finish);
+  });
+
+  /** Stops recoloring: the waiting pass, the running one and any fade. */
+  private cancelRecoloring() {
+    this.recolorVisibleTiles.cancel();
+    this.recolorGeneration += 1;
   }
 
-  private async recolorTiles(
-    tiles: CachedTile[],
-    generation: number,
-  ): Promise<void> {
-    // Compute every tile's new pixels before painting anything, so all tiles
-    // fade to the new palette in one synchronized pass instead of popping
-    // one by one as their worker results land.
+  /** Computes every tile's new pixels before any are painted, so all tiles
+   * fade to the new palette in one synchronized pass instead of popping one by
+   * one as their worker results land. */
+  private async recolorTiles(tiles: CachedTile[]): Promise<TileRepaint[]> {
+    const coloring = coloringOptions(this.config, this.paletteCdf);
     const repaints = await Promise.all(
       tiles.map(async (tile): Promise<TileRepaint | null> => {
         try {
           const image = await this.regionRenderer.recolor(
             tile.values,
-            coloringOptions(this.config, this.paletteCdf),
+            coloring,
           );
           return {
             tile,
@@ -613,15 +627,8 @@ class MandelbrotMap extends L.Map {
         }
       }),
     );
-
-    // A newer recolor pass or a full re-render supersedes this result.
-    if (generation !== this.recolorGeneration) {
-      return;
-    }
-
-    await this.crossfadeTiles(
-      repaints.filter((repaint): repaint is TileRepaint => repaint !== null),
-      generation,
+    return repaints.filter(
+      (repaint): repaint is TileRepaint => repaint !== null,
     );
   }
 
@@ -1109,7 +1116,7 @@ class MandelbrotMap extends L.Map {
     // describe a different iteration cap), and in-flight recolor results
     // must not paint over the fresh tiles.
     this.invalidateTileCache();
-    this.recolorGeneration += 1;
+    this.cancelRecoloring();
     await this.createPool();
     if (resetView) {
       const home = homeView(this.initialConfig, this.config.power);

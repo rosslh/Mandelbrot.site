@@ -1,5 +1,6 @@
 import * as L from "leaflet";
 import throttle from "lodash/throttle";
+import { latestOnly } from "../latestOnly";
 import type MandelbrotMap from "../MandelbrotMap";
 import MinimapView, { thumbnailRenderSize } from "../MinimapView";
 import { renderSettingsFingerprint, standaloneColoring } from "../config";
@@ -106,9 +107,7 @@ class NavigatorEngine {
   // the view can move under a cursor that stays still, and what a latLng refers
   // to changes whenever a deep zoom moves the map's origin.
   private cursor: L.Point | null = null;
-  // Increments per render so a stale in-flight result cannot paint over a
-  // newer one that resolved first.
-  private renderId = 0;
+  private paintFrame: number | null = null;
   // What the last painted thumbnail showed, so render() can skip work when
   // nothing perceptible changed. Zoomed in, the whole viewport spans a tiny
   // window of the `c`-plane, so cursor movement sweeps `c` across distances
@@ -160,6 +159,10 @@ class NavigatorEngine {
 
   /** Detaches the map listeners (component unmount). */
   destroy() {
+    this.scheduleRender.cancel();
+    if (this.paintFrame !== null) {
+      cancelAnimationFrame(this.paintFrame);
+    }
     this.map.off("mousemove", this.handleMouseMove);
     this.map.off("mouseout", this.handleMouseOut);
     this.map.off("move", this.handleMove);
@@ -208,7 +211,7 @@ class NavigatorEngine {
   /** Brings the Julia view to the current `c`: the orbit at once, the image
    * when the throttle allows. */
   private followPoint() {
-    this.paintJulia();
+    this.schedulePaint();
     this.scheduleRender();
   }
 
@@ -276,9 +279,10 @@ class NavigatorEngine {
 
   /** Renders the Julia thumbnail unless the panel is collapsed. Throttled so
    * cursor movement updates the preview live without flooding the pool. */
-  private scheduleRender = throttle(() => {
-    void this.render();
-  }, RENDER_THROTTLE_MS);
+  private scheduleRender = throttle(
+    latestOnly(() => this.render()),
+    RENDER_THROTTLE_MS,
+  );
 
   private async render() {
     if (this.mode !== "julia" || !this.options.isPanelOpen() || !this.ctx) {
@@ -309,7 +313,6 @@ class NavigatorEngine {
       return;
     }
 
-    const id = ++this.renderId;
     try {
       const { regionRenderer } = this.map;
       const image = await regionRenderer.fitThumbnail(
@@ -317,23 +320,31 @@ class NavigatorEngine {
         size,
         false,
       );
-      // A newer render (or a pool re-creation that resolved out of order)
-      // supersedes this one — as does a switch to the minimap, which now
-      // owns the canvas.
-      if (id !== this.renderId || this.mode !== "julia" || !this.ctx) {
+      // After a switch to the minimap, that owns the canvas.
+      if (this.mode !== "julia") {
         return;
       }
       this.lastRender = { image, re, im, size, settingsKey };
-      this.paintJulia();
+      this.schedulePaint();
     } catch {
       // The pool was terminated by a re-render; the next scheduled render
       // retries against the fresh pool.
     }
   }
 
+  /** Paints in the next frame, once however many things changed: the cursor, a
+   * finished render and an answered lookup often coincide, and a long orbit
+   * takes a good part of a frame to draw. */
+  schedulePaint() {
+    this.paintFrame ??= requestAnimationFrame(() => {
+      this.paintFrame = null;
+      this.paintJulia();
+    });
+  }
+
   /** Paints the last rendered thumbnail and, if enabled, the orbit of the
    * current `c` over it. Does nothing until there is a thumbnail. */
-  paintJulia() {
+  private paintJulia() {
     const last = this.lastRender;
     if (
       this.mode !== "julia" ||
@@ -540,7 +551,7 @@ class NavigatorEngine {
     } finally {
       this.isLookingUpEscape = false;
     }
-    this.paintJulia();
+    this.schedulePaint();
   }
 
   /** Shows the parameter `c` beneath the thumbnail, e.g. "−0.4 + 0.6i". */

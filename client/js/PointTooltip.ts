@@ -6,6 +6,7 @@ import type MandelbrotMap from "./MandelbrotMap";
 import { copyText, lastInputWasTouch } from "./device";
 import { addLongPressListener } from "./longPress";
 import { LOG10_2, scientificParts } from "./magnification";
+import { latestOnly } from "./latestOnly";
 import { maths } from "./maths";
 import { CopyIcon } from "./ui/icons";
 
@@ -371,6 +372,7 @@ class PointTooltip {
     }
     this.element.hidden = true;
     this.throttledQueryPointData.cancel();
+    this.queryPointData.cancel();
     // Drop any in-flight result so it cannot repaint a future reveal.
     this.queryId += 1;
   }
@@ -428,7 +430,9 @@ class PointTooltip {
     this.element.style.top = `${clamp(top, area.top, area.bottom - height) - bounds.top}px`;
   }
 
-  private throttledQueryPointData = throttle((latLng: L.LatLng) => {
+  /** Looks up the values that take a worker. Each is a job of its own, and slow
+   * ones must not pile up behind a moving cursor. */
+  private queryPointData = latestOnly(async (latLng: L.LatLng) => {
     const id = ++this.queryId;
     const zoom = this.map.getZoom();
     const position = this.map.latLngToTilePosition(latLng, zoom);
@@ -448,7 +452,7 @@ class PointTooltip {
       }
     };
 
-    void showResult(
+    const escapeTime = showResult(
       regionRenderer.escapeIterationsAtPoint(position, zoom),
       (iterations) => {
         this.escapeTimeElement.textContent =
@@ -458,24 +462,33 @@ class PointTooltip {
       },
     );
     // Hidden for in-set points, which have no exterior distance (#42).
-    void showResult(
+    const distance = showResult(
       regionRenderer.distanceToBoundaryAtPoint(position, zoom),
-      (distance) => {
-        this.distanceElement.hidden = distance === null;
+      (value) => {
+        this.distanceElement.hidden = value === null;
         this.distanceElement.textContent =
-          distance === null
+          value === null
             ? ""
-            : `Distance: ≈${formatScientific(Math.log10(distance))}`;
+            : `Distance: ≈${formatScientific(Math.log10(value))}`;
       },
     );
     // Only in-set points have an attracting cycle (#39), so the row stays
     // hidden for exterior points, and for powers without a period readout.
-    void showResult(regionRenderer.periodAtPoint(position, zoom), (period) => {
-      this.periodElement.hidden = period === null;
-      this.periodElement.textContent =
-        period === null ? "" : `Period: ${period.toLocaleString()}`;
-    });
-  }, QUERY_THROTTLE_MS);
+    const period = showResult(
+      regionRenderer.periodAtPoint(position, zoom),
+      (value) => {
+        this.periodElement.hidden = value === null;
+        this.periodElement.textContent =
+          value === null ? "" : `Period: ${value.toLocaleString()}`;
+      },
+    );
+    await Promise.all([escapeTime, distance, period]);
+  });
+
+  private throttledQueryPointData = throttle(
+    this.queryPointData,
+    QUERY_THROTTLE_MS,
+  );
 }
 
 export default PointTooltip;

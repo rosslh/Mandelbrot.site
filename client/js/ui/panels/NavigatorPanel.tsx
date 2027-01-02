@@ -75,7 +75,7 @@ export function NavigatorPanel(): JSX.Element {
 
   useSignalEffect(() => {
     void ui.showOrbit.value;
-    engineRef.current?.paintJulia();
+    engineRef.current?.schedulePaint();
   });
 
   return (
