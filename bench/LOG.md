@@ -5326,3 +5326,118 @@ in brotli. Both bundles name the wasm by module id, so webpack emitted it twice
 until ids were taken from module paths (`moduleIds: "hashed"`); keep that, or
 visitors download it twice. run-e2e runs on localhost, so it does not show the
 cost of the extra ~30 kB on a slow connection.
+
+## 2027-01-02 — IN PROGRESS (awaiting a quiet machine; 1 run so far): blocks of pixels iterated together as one polynomial, z46–z249 on the CPU (grid-z47 45 → 0.9 s)
+
+Machine: mac arm64 (M1 Pro, 8 cores), Chrome for Testing 136, rustc 1.101.0.
+Baseline 4db05c9, experiment d193014 (branch `perf/shared-jump`, pushed). Backlog
+item R1, in its "one jump shared by the whole tile" form rather than BLA.
+
+**The idea** (`mandelbrot/src/shared_jump.rs`). Until a tile's pixels drift
+apart, their z values are a smooth function of their position. So a tile at
+z46–z249 (quadratic, f64 deltas) is first iterated as one polynomial of degree
+12 in that position. When the polynomial would stop being accurate the block
+splits into parts, down to 32 px, and then each pixel goes on alone in the
+existing stream kernel, from its block's value and with those iterations
+counted. On grid-z47 the pixels start alone at iteration ~49,450 of 50,000.
+`border_in_set` is skipped on this path: the wave driver does the same job.
+
+**Wasm level** (one 100–200 px tile, warm, ms; sizes of the corpus overrides):
+
+| view | before | after |
+|---|---|---|
+| user-z47-fb5f0315 (i50000) | 1245 | 27 |
+| user-z48-dc40277a | 1064 | 15 |
+| user-z48-f36112fd | 1089 | 365 |
+| user-z48-d0e211ec | 815 | 203 |
+| user-z48-4ef9f039 | 633 | 154 |
+| user-z48-3e744c34 | 530 | 65 |
+| user-z48-0a309fb2 (cusp channel) | 488 | 361 |
+| user-z47-953fa585 (86% interior) | 198 | 144 |
+| user-z47-da3d5543 (all interior) | 130 | 63 |
+
+No perturbation case is slower. Multibrot and float-exp do not use it.
+
+**End to end**, two of the three invocations, renderer on CPU, each part with
+its own A/A pair (`*` = significant):
+
+| case | invocation 1 | invocation 2 | cold, 1 and 2 |
+|---|---|---|---|
+| grid-z20 | 173 → 182 ms, +5.3%* | 167 → 171 ms, +2.1% | −8.4%, +0.3% |
+| grid-z28 | 3269 → 3287 ms, +0.6% | 3067 → 3184 ms, +3.8% | +0.4%, −7.5% |
+| grid-z36 | 394 → 400 ms, +1.6% | 380 → 368 ms, −3.2% | −2.2%, −5.3% |
+| grid-z45 | 327 → 331 ms, +1.2% | 320 → 333 ms, +3.9% | −13.9%, −3.5% |
+| grid-z47 | 44802 → 915 ms, −98.0%* | 46778 → 859 ms, −98.2%* | −97.9%, −98.0% |
+| grid-z48-i48000 | 15319 → 4953 ms, −67.7%* | 16176 → 5007 ms, −69.0%* | −67.8%, −68.4% |
+| grid-z48-i20000 | 1719 → 596 ms, −65.3%* | 1605 → 534 ms, −66.7%* | −68.3%, −68.3% |
+| grid-z48-i800 | 587 → 330 ms, −43.8%* | 572 → 340 ms, −40.6%* | −47.7%, −44.4% |
+| grid-z85 | 330 → 216 ms, −34.8%* | 309 → 206 ms, −33.1%* | −42.0%, −43.9% |
+| grid-z259 | 1011 → 1101 ms, +8.9% | 932 → 993 ms, +6.5%* | −4.5%, −4.6% |
+
+Size: fallback 621.1 → 631.3 KiB, fast lane 625.9 → 636.1 KiB (+1.6%).
+
+**Not shipped yet.** What is left:
+1. **The third invocation.** A third was started at load 4.56, over the limit, so
+   it is void and was stopped; another project's tests were running. In the two
+   that count, parts with a flagged A/A pair were retaken (z20 in the second).
+   Same builds: `base-dist`, `base-dist2` and `exp-dist` in `bench/artifacts`.
+   `bench/results/shared-jump/verdict.sh` runs it (its loop does all three, and
+   it goes ahead after 5 minutes even if the load is still high: fix both).
+2. **grid-z259 decides.** It was 9% slower, then 6.5% slower and flagged. One
+   more flag makes it a regression in two runs: a tax, so **hold for Ross**. It is
+   about 60 ms on a view that is rendered by code this change does not touch.
+   Tiles render equally fast (`run-grid`: 709 ms both) and cold loads are
+   4–5% faster, so the likely cause is V8's tier-up or code cache on a repeat
+   visit; that is not proven. Moving the new path to its own function (below)
+   did not reliably cure it.
+3. Then land the branch and verify the deploy. The other gates are done on
+   d193014: cargo test, client checks and build, verify-e2e 8/8, pixel-check
+   and adversarial review pass; the holdout has four failures that the baseline
+   shares (see below). Re-bless the enrich hashes: 12 were already stale on the
+   baseline (the 2026-12-30 coordinate fix), and syn-z96 now joins them. One
+   comment to move on the way: "Multibrot tiles stay on the plain stream call"
+   belongs at the `else` in `compute_all`.
+
+**Output.** Fixed corpus 44/44 in both lanes. Holdout (seeds `fin-sharedjump`
+and `fin-sharedjump-relaxed`, 80 views each) 77 and 79: hold-z46-c3232f7b,
+-c90c2895, -52f5e5ce and hold-z48-c557853b. **The baseline fails the same four**,
+so they are old errors. The z46 ones are 100 px tiles the direct kernel draws at
+the end of f64's precision; c557853b (-1.9999999999880922, z48) is unexplained.
+
+Sampling nearly missed a real bug, so every distinct quadratic view at these
+depths in the export (1,779) was also compared with unshared iteration, at
+200 px (`shared_jumps_probe`, 3.5 minutes natively). 247 views have pixels that
+change sides, as many inwards as outwards: the largest imbalance is 2.6 sigma.
+
+**What it taught:**
+- **Compare the error with the closest neighbors, not with the block.** The
+  first criterion was relative to the block's spread. It passed the corpus and
+  320 holdout tiles, and then erased a 63 px minibrot (hold-z48-ef7400fb, next
+  to -2). Near a minibrot's center the derivative is almost 0, so neighbors
+  almost share a value and a small error covers all of them. The bound is now
+  `|b1| - sum k|b_k|`, the smallest derivative in the block. It is faster too.
+- 2^-10 of a pixel was visible on the z96 million-iteration case; 2^-16 is not.
+- **One function holds most of the tile code.** `inline(never)` stops LLVM, but
+  wasm-opt then inlines anything with one caller, so every kernel ends up in
+  `render_tile_precise` (59 KB, ~55 ms to optimize, and no tile is fast until it
+  is). Adding 9 KB there delayed the float-exp kernel. A call through a
+  `black_box`ed function pointer stays separate; that took the shared function
+  to 52 KB and 43 ms. `node --trace-wasm-compilation-times` shows this directly.
+- Blocks of 16 px are faster on trapped views (d0e211ec 203 → 123 ms) but four
+  times as slow on the all-interior tile (63 → 252 ms).
+- grid-z259 is a noisy case: identical builds differed by up to 5%, and the
+  experiment by −5% to +9% between sessions.
+- The harness builds `artifacts/maths` on first use, so several checks started
+  at once overwrite each other's. Run one first, then touch its wasm.
+
+**Auto may now send these views to the slower renderer (a question for Ross,
+once this ships).** In Auto, computers draw z46–z60 on the GPU. Its last logged
+time for grid-z47 is 3.9 s (2026-12-10), against 0.9 s here on the CPU. Until
+Auto changes, the gain reaches phones, browsers without WebGPU, exports,
+animations, budgets over 100,000 and z61–z249. Nothing was timed on the GPU in
+this run: time `exp-dist:auto` against `exp-dist:wasm` on the z46–z48 cases
+first.
+
+Reproduce: `build-dist.mjs base-dist --ref 4db05c9`, `exp-dist --ref d193014`,
+then `run-e2e.mjs --variants base-dist:wasm,base-dist2:wasm,exp-dist:wasm`, one
+case at a time (4 rounds on light cases, 2 on z28 and z48-i48000, 1 on z47).

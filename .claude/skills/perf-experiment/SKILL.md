@@ -42,7 +42,7 @@ denser (high-DPI) tiles switch one or two levels earlier. Float-exp is still
 | pathway | effective zoom (200px tiles) | what runs |
 |---|---|---|
 | `direct` | < 46 | plain f64 escape loop |
-| `perturbation-f64` | 46–249 | arbitrary-precision (dashu) reference orbit + f64 pixel deltas |
+| `perturbation-f64` | 46–249 | arbitrary-precision (dashu) reference orbit, then whole blocks of pixels iterated as one polynomial (`shared_jump.rs`, exponent 2), then f64 pixel deltas |
 | `float-exp` | >= 250 | reference orbit + ComplexExp extended-exponent deltas |
 
 At perturbation depths the kernel-visible iteration budget saturates at
@@ -580,24 +580,31 @@ verdict: output by `pixel-check` / `gpu-check` and the holdout, speed by the
 usual protocol. Do not close one because pixels or escape counts changed.
 Cross items off here, with the LOG date, as they get their verdict.
 
-- **R1. Iteration skipping with BLA at z46–z60, on the CPU** (LOG 2026-07-08,
-  `bla_probe` in mandelbrot/src/perturbation_test.rs). At eps 2^-24 it skipped
-  93% of a grid-z47 tile's iterations and ran 7.2x faster than the scalar loop
-  (the SIMD stream kernel is ~1.7x scalar, so expect less); the cusp channel
-  5.5x, dc40277a 3.2x. Rejected for changing escape counts. First run the
-  probe's output through the gate at several eps: that needs no production
-  kernel and decides whether to write one. Also try one jump shared by the
-  whole tile: on that view 99.6% of the steps happen while a 200 px tile is a
-  blob under 0.01 wide (LOG 2027-01-01).
-- **R2. The same on the GPU** (G3 kernel, z46–z60), if R1's output passes. It
-  is already 13–24x faster than wasm there, so measure what is left to save.
+- **R1. Iteration skipping at z46–z60, on the CPU: in progress** on
+  `perf/shared-jump` (LOG 2027-01-02), as one polynomial shared by a block of
+  pixels, not BLA: grid-z47 45 → 0.9 s, grid-z48-i48000 15 → 5 s. It needs one
+  more verdict run. R4 (series approximation) is the same thing, so this settles
+  it too. What it left:
+  - **R1a. The same for the direct tier, z20–z45.** The biggest open item: these
+    views are drawn by the CPU for everyone. By the 2027-01-01 probe, 70% of
+    z36's work and 54% of z28's happens while a tile is still a blob under 0.01
+    wide, so grid-z28 (~3.2 s) could roughly halve. The code needs the center's
+    own orbit, precise enough that its rounding cannot shift the whole tile.
+  - **R1b. Auto's range**: time GPU against CPU at z46–z60 once R1 ships. Ross
+    decides whether Auto should still prefer the GPU there.
+  - **R1c. What is left at z47–z48**: each worker's first tile spends ~90 ms on a
+    50,000-step dashu orbit (27 ms for the rest of the tile). `fixed_point.rs`
+    already computes the GPU's orbits faster.
+  - **R1d. Smaller blocks, but only where pixels escape**: 16 px is 40% faster on
+    trapped views and 4x slower on interior tiles.
+- **R2. The same on the GPU** (G3 kernel, z46–z60): start each pixel from its
+  block's polynomial, computed in Rust. Decide R1b first: with the CPU this
+  fast, the GPU may no longer be worth using here.
 - **R3. Cheaper fills** (LOG 2026-07-10 survey, items 1 and 2, and the fill
   loosenings): bigger Mariani leaves, sampling fewer border pixels, boundary
   tracing, solid guessing. They save work on interior-heavy views. Rejected
   for a few wrong pixels. Filling escaper bands stays out: smooth coloring
   gives each pixel its own value.
-- **R4. Series approximation** (same survey, item 3): only if R1 passes the gate
-  and its first skipped steps still show in a profile.
 
 Looked at again and still closed, for reasons other than exactness: multiplier
 interior detection (loose, it turned all 10,000 pixels of an escaping tile
@@ -650,7 +657,8 @@ grid-z48-i48000 e2e −9.7% (new committed grid-regression case); multibrot
 pf64 deliberately stays ungated off the wave driver (scattered interior
 pays wave overhead for nothing).
 
-**BLA was RE-OPENED 2027-01-01: see R1 above.** Multiplier interior
+**Skipping was re-opened 2027-01-01 and works as shared polynomials: see R1
+above.** Multiplier interior
 detection stays settled. The record of the original verdict:
 
 **SETTLED 2026-07-08 under the byte-exact rule: iteration-skipping at
