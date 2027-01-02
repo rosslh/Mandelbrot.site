@@ -1982,3 +1982,27 @@ fn thin_images_share_no_jumps() {
     assert!(frame.shared_jumps(1, 64).is_none());
     assert!(frame.shared_jumps(64, 1).is_none());
 }
+
+/// A minibrot a few pixels wide, where neighboring pixels come closest to
+/// sharing a value: small shared errors once erased it.
+#[test]
+fn shared_jumps_keep_tiny_minibrots() {
+    const SIZE: usize = 100;
+    let frame = probe_frame(&ProbeView {
+        id: "needle minibrot",
+        re: "-1.999996579724705",
+        im: "1.7763568394002505e-15",
+        zoom: 48,
+        iterations: 200,
+        exponent: 2,
+    });
+    let inside = |count: u32| count == 200;
+    let shared = frame.compute_all(SIZE, SIZE);
+    let mut pixels_inside = 0;
+    for (pixel, &(iterations, _)) in shared.iter().enumerate() {
+        let (alone, _) = frame.escape_iterations(pixel % SIZE, pixel / SIZE);
+        pixels_inside += usize::from(inside(alone));
+        assert_eq!(inside(iterations), inside(alone), "pixel {pixel}");
+    }
+    assert!(pixels_inside > 10, "the minibrot is in view");
+}

@@ -27,6 +27,11 @@ const MIN_BLOCK: usize = 32;
 /// much again after each split. 2^-10 made a visible difference to one view
 /// with a budget of a million iterations (bench/LOG.md, 2027-01-02).
 const MAX_SHIFT: f64 = 1.0 / 65536.0;
+/// Blocks stop sharing when their center comes this close to 0, in units of how
+/// far they have spread. Where a pixel's value passes 0, its neighbors' values
+/// all but coincide with it, so an error that is small for the block as a whole
+/// is large there: it can erase a minibrot a few pixels wide.
+const CLEARANCE: f64 = 2.0;
 /// Coefficients smaller than this are zeroed, which keeps every product out of
 /// the subnormal range, where some processors are many times slower. They are
 /// too small to matter: no block is narrower than about 2^-249.
@@ -176,10 +181,13 @@ impl Block {
         while self.iterations < max_iterations {
             let (next, newly_dropped, old_reach, reach) =
                 next_polynomial(&self.polynomial, self.z, self.radius);
+            let distance = self.z.norm_sqr().sqrt();
+            if distance < CLEARANCE * old_reach {
+                return;
+            }
             // The error grows like any small offset does: by 2z, which differs
             // from the center's wherever the block has spread out.
-            let dropped =
-                2.0 * (self.z.norm_sqr().sqrt() + old_reach) * self.dropped + newly_dropped;
+            let dropped = 2.0 * (distance + old_reach) * self.dropped + newly_dropped;
 
             let (ref_re, ref_im) = orbit[self.index];
             let mut dz = (Complex64::new(2.0 * ref_re, 2.0 * ref_im) + self.dz) * self.dz + self.dc;
