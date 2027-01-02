@@ -73,7 +73,9 @@ const appConfig = {
     }),
     ...blogPostPlugins,
     privacyPolicyPlugin,
-    new MiniCssExtractPlugin(),
+    // Browsers keep stylesheets for a year (deploy/nginx.conf), so each version
+    // needs its own name. HtmlWebpackPlugin links it from every page.
+    new MiniCssExtractPlugin({ filename: "[name].[contenthash:8].css" }),
   ],
   module: {
     rules: [
