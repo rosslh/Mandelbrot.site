@@ -1,10 +1,6 @@
 import { deliverFile, exportFilename } from "./fileDelivery";
 import type MandelbrotMap from "./MandelbrotMap";
-import {
-  buildPaletteCdf,
-  measureRender,
-  type TileIterationRange,
-} from "./TileCache";
+import { measureRender } from "./TileCache";
 import {
   AnimationSpec,
   buildViewRects,
@@ -21,7 +17,12 @@ import {
   type LayerTile,
 } from "./frameLayers";
 import { maths } from "./maths";
-import type { FrameColoring, MandelbrotResponse, TileRect } from "./protocol";
+import type {
+  ColoringOptions,
+  FrameColoring,
+  MandelbrotResponse,
+  TileRect,
+} from "./protocol";
 import { pickVideoEncoding } from "./videoEncoding";
 
 // Roughly how many frames each palette anchor covers when refitting the
@@ -36,11 +37,6 @@ const FRAMES_PER_PALETTE_ANCHOR = 12;
 // much as a few full-size frames.
 const STEADY_SAMPLES_PER_ZOOM_LEVEL = 4;
 const STEADY_SAMPLE_LONG_SIDE = 256;
-
-// With adaptive colors every frame's distribution is measured on its own
-// smaller render, before the frame itself is drawn. Large enough that chance
-// differences between consecutive frames stay below one color step.
-const ADAPTIVE_SAMPLE_LONG_SIDE = 640;
 
 // The palette fit is measured on renders of at most this size, so that a large
 // video does not wait on full-size ones. Much smaller would be noisy: where
@@ -202,31 +198,20 @@ class ZoomAnimator {
     const coloring = coloringOptions(config);
     const standardPalette = !coloring.distanceEstimate && !coloring.atomDomain;
 
-    // Histogram coloring (the color-mapping slider), with adaptive colors:
-    // each standard-mode frame is equalized against its own escape-value distribution over its
-    // effective window (the per-frame window derived below) — exactly as the
-    // live view rebuilds its CDF for whatever it currently shows at that
-    // depth (it does so per moveend in manual-window mode too, not just when
-    // auto-fitting). The strength (0 linear .. 1 fully equalized) blends the
-    // per-frame table toward the identity; the fixed-palette modes normalize
-    // to a fixed 0..1 domain and are never equalized. A per-frame table
-    // rather than an anchor-interpolated one is correct here and does not
-    // flash: the anchoring that smooths the window fit guards against the
-    // percentile clip snapping to bucket edges frame to frame, but the CDF is
-    // a smooth cumulative integral of the whole distribution with sub-bucket
-    // interpolation and no such threshold, so near-identical adjacent frames
-    // yield near-identical tables — and the one input that did jitter, the
-    // window, is still supplied by the smoothed anchor fit.
+    // Histogram coloring (the color-mapping slider), from 0 (linear) to 1
+    // (fully equalized). The fixed-palette modes normalize to a fixed 0..1
+    // domain and are never equalized.
     const equalizeStrength =
       standardPalette && config.histogramColoring > 0
         ? config.histogramColoring / 100
         : 0;
 
-    // Steady colors replace those per-frame tables with one mapping shared by
-    // the whole run, so a point keeps its color as the camera moves. The
-    // slider still blends toward each frame's linear window; fully equalized,
-    // the windows drop out and needn't be measured.
-    const steady = spec.colors === "steady" && equalizeStrength > 0;
+    // The live view equalizes whatever it shows, but doing that per frame would
+    // shift the colors as the camera moves. Instead the whole run shares one
+    // mapping, so a point keeps its color. The slider still blends toward each
+    // frame's linear window; fully equalized, the windows drop out and needn't
+    // be measured.
+    const steady = equalizeStrength > 0;
 
     // Palette windows: the config's window describes the deep target view's
     // iteration counts, which dwarf a shallow frame's — held fixed across the
@@ -250,15 +235,13 @@ class ZoomAnimator {
 
     const rangeFrames = measureRanges ? rangeAnchorFrames(total) : [];
     const steadyFrames = steady ? steadySampleFrames(total, targetZoom) : [];
-    const adaptiveFrames = !steady && equalizeStrength > 0 ? total : 0;
     const samplesIn = (longSide: number) => {
       const { width, height } = sampleSize(spec, longSide);
       return width * height;
     };
     const samplesToMeasure =
       rangeFrames.length * samplesIn(RANGE_SAMPLE_LONG_SIDE) +
-      steadyFrames.length * samplesIn(STEADY_SAMPLE_LONG_SIDE) +
-      adaptiveFrames * samplesIn(ADAPTIVE_SAMPLE_LONG_SIDE);
+      steadyFrames.length * samplesIn(STEADY_SAMPLE_LONG_SIDE);
     let measuredSamples = 0;
     const measure = async (rect: TileRect, longSide: number) => {
       const { width, height } = sampleSize(spec, longSide);
@@ -304,15 +287,12 @@ class ZoomAnimator {
           );
     this.throwIfCancelled();
 
-    const colorings = await this.frameColorings(
-      rects,
+    const colorings = frameColorings(
+      total,
       frameRanges,
-      equalizeStrength,
-      config,
-      steadyMapping,
-      measure,
+      coloring,
+      steadyMapping && { mapping: steadyMapping, strength: equalizeStrength },
     );
-    this.throwIfCancelled();
 
     // Render the layers and assemble every frame from them, encoding the
     // frames as they are finished. Besides saving the time encoding would take
@@ -368,82 +348,6 @@ class ZoomAnimator {
     } finally {
       frames.close();
     }
-  }
-
-  /** How each frame is colored, from the run's config snapshot.
-   *
-   * A frame with no per-frame window that also doesn't equalize (a
-   * single-frame manual-palette animation at linear strength, a frame whose
-   * range measurement found no escaped pixels, or a normalized fixed-palette
-   * mode) is colored straight from the config palette. It never picks up the
-   * map's viewport-global equalization table: that table is fit to the
-   * on-screen target view and would miscolor every shallower frame.
-   *
-   * Otherwise the frame is colored over its effective window: the per-frame
-   * range from generate (the smoothed fitted range in auto palette mode, the
-   * relative manual slice otherwise) or, when that is null, the user's fixed
-   * window. When `strength` is above 0 it also carries a
-   * histogram-equalization table built from the frame's own values over that
-   * window, so recorded frames equalize per depth exactly like the live view
-   * — see `equalizeStrength` in generate for why a per-frame table is used. A
-   * `steadyMapping` replaces that table with the one shared by every
-   * frame. */
-  private async frameColorings(
-    rects: TileRect[],
-    frameRanges: Float64Array,
-    strength: number,
-    config: MandelbrotConfig,
-    steadyMapping: Float64Array | null,
-    measure: MeasureView,
-  ): Promise<FrameColoring[]> {
-    const coloring = coloringOptions(config);
-    const steady = steadyMapping ? { mapping: steadyMapping, strength } : null;
-    // Shared by the frames without a window of their own, which lets the
-    // workers reuse its colors.
-    const configured: FrameColoring = { coloring, steady };
-    const overRange = (range: TileIterationRange | null): FrameColoring =>
-      range === null
-        ? configured
-        : {
-            coloring: {
-              ...coloring,
-              paletteMinIter: range.min,
-              paletteMaxIter: range.max,
-            },
-            steady,
-          };
-    const rangeOf = (index: number) =>
-      frameRanges.length > 0
-        ? { min: frameRanges[2 * index], max: frameRanges[2 * index + 1] }
-        : null;
-
-    if (steady || strength === 0) {
-      return rects.map((_, index) => overRange(rangeOf(index)));
-    }
-
-    const colorings: FrameColoring[] = new Array(rects.length);
-    await this.runConcurrently(deepestFirst(rects), async (index) => {
-      const { response, width, height } = await measure(
-        rects[index],
-        ADAPTIVE_SAMPLE_LONG_SIDE,
-      );
-      const frame = overRange(rangeOf(index));
-      const window = {
-        min: frame.coloring.paletteMinIter,
-        max: frame.coloring.paletteMaxIter,
-      };
-      // Null (linear, no table) when the frame has no escaped mass in the
-      // window.
-      const stats = measureRender(response, width, height);
-      const cdf = stats && buildPaletteCdf(stats, window, strength);
-      colorings[index] = cdf
-        ? {
-            coloring: { ...frame.coloring, paletteCdf: Array.from(cdf) },
-            steady: null,
-          }
-        : frame;
-    });
-    return colorings;
   }
 
   /** Runs `task` for every one of `indices`, in order, with enough in flight
@@ -617,6 +521,32 @@ class ZoomAnimator {
       rects.length,
     );
   }
+}
+
+/** How each frame is colored: over its own range from `frameRanges`, or, when
+ * there are none (see `measureRanges` in generate), over the configured
+ * window. `steady` is the mapping every frame shares, if any.
+ *
+ * The map's own equalization table is never used: it is fit to the on-screen
+ * target view and would miscolor every shallower frame. */
+function frameColorings(
+  total: number,
+  frameRanges: Float64Array,
+  coloring: ColoringOptions,
+  steady: FrameColoring["steady"],
+): FrameColoring[] {
+  if (frameRanges.length === 0) {
+    // One object for every frame, which lets the workers reuse its colors.
+    return new Array<FrameColoring>(total).fill({ coloring, steady });
+  }
+  return Array.from({ length: total }, (_, index) => ({
+    coloring: {
+      ...coloring,
+      paletteMinIter: frameRanges[2 * index],
+      paletteMaxIter: frameRanges[2 * index + 1],
+    },
+    steady,
+  }));
 }
 
 /** The indices of `views`, deepest first. A worker reuses its perturbation

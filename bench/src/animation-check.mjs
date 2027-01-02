@@ -8,8 +8,6 @@
 //   averaging it down.
 //   --view re=..&im=..&z=..&i=..  the target view, as in the site's URL
 //   --size 640x360   --duration 3.5   --fps 30   --kind in|out
-//   --colors steady|adaptive (adaptive has no usable reference: the palette
-//                    is fitted to the size of the video)
 //   --decoded        compare the finished video's frames, which compression
 //                    changes, instead of the frames handed to the encoder
 //   --reference 4    how many times as large the reference is rendered
@@ -42,7 +40,6 @@ const { values: options, positionals } = parseArgs({
     duration: { type: "string", default: "3.5" },
     fps: { type: "string", default: "30" },
     kind: { type: "string", default: "in" },
-    colors: { type: "string", default: "steady" },
     decoded: { type: "boolean", default: false },
     reference: { type: "string", default: "4" },
     "time-only": { type: "boolean", default: false },
@@ -190,13 +187,12 @@ async function renderIn(browser, name, scale, capture) {
     // Lets the first view finish, so that it doesn't compete for the workers.
     await new Promise((resolve) => setTimeout(resolve, 4000));
     const milliseconds = await page.evaluate(
-      async (fields, kind, colors) => {
+      async (fields, kind) => {
         const find = (selector) => document.querySelector(selector);
         const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
         find("#animateZoom").click();
         await pause(300);
         find(`input[name=animateKind][value=${kind}]`).click();
-        find(`input[name=animateColors][value=${colors}]`)?.click();
         for (const [id, value] of Object.entries(fields)) {
           find(id).value = value;
         }
@@ -227,7 +223,6 @@ async function renderIn(browser, name, scale, capture) {
         "#animateFps": options.fps,
       },
       options.kind,
-      options.colors,
     );
     const frames = [];
     if (capture) {

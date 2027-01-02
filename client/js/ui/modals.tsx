@@ -16,11 +16,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { canFitExportColors } from "../ImageSaver";
 import type { ExportColors } from "../ImageSaver";
 import { AnimationCancelledError, AnimationProgress } from "../ZoomAnimator";
-import type {
-  AnimationColors,
-  AnimationKind,
-  AnimationSpec,
-} from "../animationFrames";
+import type { AnimationKind, AnimationSpec } from "../animationFrames";
 import { logEvent } from "../analytics";
 import {
   canDrawCanvas,
@@ -240,19 +236,6 @@ const ANIMATION_KIND_OPTIONS: ChoiceOption<AnimationKind>[] = [
   { value: "out", label: "Zoom out from here" },
 ];
 
-const ANIMATION_COLOR_OPTIONS: ChoiceOption<AnimationColors>[] = [
-  {
-    value: "steady",
-    label: "Keep steady",
-    description: "Each point keeps its color for the whole video.",
-  },
-  {
-    value: "adaptive",
-    label: "Adapt to each depth",
-    description: "Spreads the palette at every depth, so colors shift.",
-  },
-];
-
 /** The save dialog's dimensions, or null while they are missing or invalid. */
 function readImageSize(
   widthInput: HTMLInputElement | null,
@@ -448,7 +431,6 @@ export function SaveImageModal(): JSX.Element {
  * when any value is missing or out of range. */
 function readAnimationSpec(fields: {
   kind: AnimationKind;
-  colors: AnimationColors;
   width: HTMLInputElement | null;
   height: HTMLInputElement | null;
   duration: HTMLInputElement | null;
@@ -469,8 +451,8 @@ function readAnimationSpec(fields: {
     return null;
   }
 
-  const { kind, colors } = fields;
-  return { kind, colors, width, height, durationSeconds, fps };
+  const { kind } = fields;
+  return { kind, width, height, durationSeconds, fps };
 }
 
 function animationProgressLabel(progress: AnimationProgress): string {
@@ -498,12 +480,6 @@ export function AnimateModal(): JSX.Element {
   const heightRef = useRef<HTMLInputElement>(null);
   const durationRef = useRef<HTMLInputElement>(null);
   const fpsRef = useRef<HTMLInputElement>(null);
-  const [colors, setColors] = useState<AnimationColors>("steady");
-  // Only histogram coloring recolors each frame, so the choice only appears
-  // with it on.
-  const { coloringMethod, histogramColoring } = map.store.signals;
-  const canChooseColors =
-    coloringMethod.value === "standard" && histogramColoring.value > 0;
 
   useEffect(() => {
     if (!open) {
@@ -521,7 +497,6 @@ export function AnimateModal(): JSX.Element {
     setValue(heightRef, isTall ? long : short);
     setValue(durationRef, isTouch ? 6 : 8);
     setValue(fpsRef, isTouch ? 24 : 30);
-    setColors("steady");
   }, [open]);
 
   // The task is cancellable, but the modal stays up showing progress until the
@@ -538,7 +513,6 @@ export function AnimateModal(): JSX.Element {
   const onSubmit = () => {
     const spec = readAnimationSpec({
       kind,
-      colors,
       width: widthRef.current,
       height: heightRef.current,
       duration: durationRef.current,
@@ -573,17 +547,6 @@ export function AnimateModal(): JSX.Element {
           onChange={(value) => setKind(value)}
         />
       </Field>
-      {canChooseColors && (
-        <Field id="animateColorsLabel" label="Colors">
-          <SegmentedChoice
-            name="animateColors"
-            options={ANIMATION_COLOR_OPTIONS}
-            value={colors}
-            disabled={task.busy}
-            onChange={(value) => setColors(value)}
-          />
-        </Field>
-      )}
       <SizeField
         id="animate"
         min="16"

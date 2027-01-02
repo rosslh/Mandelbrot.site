@@ -20,15 +20,8 @@ import type { TileRect } from "./protocol";
 
 export type AnimationKind = "in" | "out";
 
-/** How frames are colored under histogram coloring: "steady" keeps each
- * point's color for the whole video (see mandelbrot/src/steady_colors.rs); "adaptive"
- * equalizes every frame on its own. Without histogram coloring there is
- * nothing to choose and both color alike. */
-export type AnimationColors = "steady" | "adaptive";
-
 export type AnimationSpec = {
   kind: AnimationKind;
-  colors: AnimationColors;
   width: number;
   height: number;
   durationSeconds: number;
