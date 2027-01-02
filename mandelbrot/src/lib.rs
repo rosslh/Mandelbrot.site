@@ -9,6 +9,7 @@ mod orbit;
 mod palette_fit;
 mod perturbation;
 mod sample_average;
+mod shared_jump;
 mod steady_colors;
 mod utils;
 
@@ -3476,7 +3477,10 @@ fn render_tile_precise(
         );
     }
 
-    if frame.border_in_set(image_width, image_height) {
+    let draws_escape_time = !matches!(method, ColoringMethod::DistanceEstimate { .. });
+    if !(draws_escape_time && frame.shares_jumps())
+        && frame.border_in_set(image_width, image_height)
+    {
         return RenderedTile::solid_black(image_width, image_height, perturbation_tier);
     }
 

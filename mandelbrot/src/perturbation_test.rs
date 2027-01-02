@@ -1155,6 +1155,7 @@ fn orbit_clamp_deep_minibrot_interior() {
     let (unclamped_iterations, _) = perturbed_escape_iterations_f64(
         &frame.orbit.values,
         dc,
+        None,
         max_iterations,
         2,
         frame.escape_radius_squared,
@@ -1172,6 +1173,7 @@ fn orbit_clamp_deep_minibrot_interior() {
         let unclamped = perturbed_escape_iterations_f64(
             &frame.orbit.values,
             dc,
+            None,
             max_iterations,
             2,
             frame.escape_radius_squared,
@@ -1223,6 +1225,7 @@ fn orbit_clamp_post_wrap_trust_probe() {
         let unclamped = perturbed_escape_iterations_f64(
             &frame.orbit.values,
             dc,
+            None,
             cap,
             2,
             frame.escape_radius_squared,
@@ -1851,4 +1854,64 @@ fn perturbed_distance_estimate_float_exp_matches_f64_deltas() {
             "dc #{k}"
         );
     }
+}
+
+/// Blocks of pixels that iterate together must hand every pixel the value it
+/// would have reached alone, give or take far less than the distance to the
+/// next pixel.
+#[test]
+fn shared_jumps_match_pixels_iterated_alone() {
+    const SIZE: usize = 64;
+    for view in PROBE_VIEWS.iter().filter(|view| view.exponent == 2) {
+        let frame = probe_frame(view);
+        let orbit = &frame.orbit.values;
+        let starts = frame.pixel_starts(SIZE, SIZE).unwrap();
+        assert!(
+            starts.iter().any(|start| start.iterations > 1000),
+            "{}: nothing was shared",
+            view.id
+        );
+        for pixel in (0..SIZE * SIZE).step_by(97) {
+            let start = starts[pixel];
+            if start.iterations == 0 {
+                continue;
+            }
+            let (column, row) = (pixel % SIZE, pixel / SIZE);
+            let alone = |column: usize| {
+                perturbed_escape_iterations_f64(
+                    orbit,
+                    frame.pixel_dc_f64(column, row),
+                    None,
+                    start.iterations,
+                    2,
+                    frame.escape_radius_squared,
+                )
+            };
+            let (iterations, exact) = alone(column);
+            assert_eq!(iterations, start.iterations, "{}: escaped early", view.id);
+            let (_, neighbor) = alone(column + 1);
+            let (re, im) = orbit[start.index];
+            let shared = Complex64::new(re + start.dz.re, im + start.dz.im);
+            let error = (shared - exact).norm();
+            // Rounding of z itself, which the exact loop has too.
+            let rounding = 1e-9;
+            assert!(
+                error < 0.01 * (neighbor - exact).norm() + rounding,
+                "{}: pixel {column},{row} off by {error:e} of {:e} at {}",
+                view.id,
+                (neighbor - exact).norm(),
+                start.iterations
+            );
+        }
+    }
+}
+
+/// A frame whose pixels are not square, or that is a single pixel wide, has no
+/// blocks to share.
+#[test]
+fn odd_frames_share_no_jumps() {
+    let view = &PROBE_VIEWS[0];
+    let frame = probe_frame(view);
+    assert!(frame.pixel_starts(1, 64).is_none());
+    assert!(frame.pixel_starts(64, 1).is_none());
 }
