@@ -9,11 +9,11 @@
 //! so one step for the block replaces one step for each of its pixels.
 //!
 //! Powers above `DEGREE` are dropped. A running estimate of what that leaves
-//! out, which errs on the high side, stops the block before the error amounts
-//! to moving a pixel by more than a small fraction of its own width. The block then splits into four, whose smaller
-//! size makes their polynomials accurate for longer, until blocks are so small
-//! that it is cheaper to iterate their pixels. Each pixel starts from its
-//! block's polynomial, with the iterations so far already counted.
+//! out stops the block before the error amounts to moving any pixel by more
+//! than a small fraction of its own width. The block then splits into parts,
+//! whose smaller size makes their polynomials accurate for longer, until they
+//! are so small that it is cheaper to iterate their pixels. Each pixel starts
+//! from its block's polynomial, with the iterations so far already counted.
 
 use num::complex::Complex64;
 
@@ -130,10 +130,6 @@ struct Step {
 }
 
 /// The polynomial of `(z + p)^2 - z^2 + radius * u`.
-///
-/// Kept out of line so that V8 can swap in the optimized version between two
-/// calls: a block's whole run is a single call to `Block::run`.
-#[inline(never)]
 fn next_polynomial(p: &Polynomial, z: Complex64, radius: f64) -> Step {
     let (two_re, two_im) = (2.0 * z.re, 2.0 * z.im);
     let mut re = [0.0; DEGREE];
@@ -199,7 +195,7 @@ impl Block {
     /// escape, or the budget is spent.
     fn run(&mut self, orbit: &[(f64, f64)], max_iterations: u32, escape_radius: f64) {
         let last_index = orbit.len() - 1;
-        // `slope / area.radius()` is how far apart the closest neighbors are.
+        // `slope / area.radius()` is at least how far apart neighbors are.
         // Comparing the error with the block's whole reach instead is not
         // enough: near a minibrot's center, neighbors' values all but coincide,
         // and an error that is small for the block can erase the minibrot.

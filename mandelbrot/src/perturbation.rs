@@ -2109,46 +2109,14 @@ impl PerturbedFrame {
         #[cfg(target_arch = "wasm32")]
         if !self.use_float_exp {
             if self.exponent == 2 {
-                // Mariani–Silver subdivision over the stream kernel: interior
-                // pixels at these depths never rebase, so periodicity can't
-                // retire them and only the ring-fill saves their full budget.
-                // Multibrot tiles stay on the plain stream call: the one real
-                // multibrot pf64 view has scattered interior that never fills,
-                // so it pays only the wave overhead.
-                results.fill((crate::UNCOMPUTED, Complex64::new(0.0, 0.0)));
-                let jumps = self.shared_jumps(image_width, image_height);
-                crate::subdivide_tile_streamed(
-                    image_width,
-                    image_height,
-                    self.max_iterations,
-                    &mut results,
-                    |pixels, wave_results| {
-                        let dc_of = |position: usize| {
-                            let pixel = pixels[position];
-                            self.pixel_dc_f64(pixel % image_width, pixel / image_width)
-                        };
-                        stream_perturbed_escape_f64::<PERTURB_STREAM_CHAINS, false>(
-                            &self.orbit.values,
-                            &self.orbit.coeff_table,
-                            dc_of,
-                            |position, dc| {
-                                jumps.as_ref().map(|jumps| {
-                                    jumps.pixel_start(&self.orbit.values, pixels[position], dc)
-                                })
-                            },
-                            pixels.len(),
-                            self.kernel_budget(),
-                            self.exponent,
-                            self.escape_radius_squared,
-                            wave_results,
-                        );
-                        // Report budget-clamped survivors as interior before
-                        // the wave driver's ring-fill decisions read them.
-                        for result in wave_results.iter_mut() {
-                            *result = self.report(*result);
-                        }
-                    },
-                );
+                // V8 optimizes a whole function at a time, so this path, inlined
+                // here, delays the float-exp kernel that shares the function.
+                // wasm-opt inlines whatever has one caller, `inline(never)` or
+                // not, unless the call goes through a pointer.
+                let compute: fn(&Self, usize, usize, &mut [(u32, Complex64)]) =
+                    Self::compute_quadratic_f64;
+                let compute = std::hint::black_box(compute);
+                compute(self, image_width, image_height, &mut results);
             } else {
                 let dc_of =
                     |pixel: usize| self.pixel_dc_f64(pixel % image_width, pixel / image_width);
@@ -2201,6 +2169,57 @@ impl PerturbedFrame {
             }
         }
         results
+    }
+
+    /// `compute_all` for the quadratic set with f64 deltas.
+    #[cfg(target_arch = "wasm32")]
+    #[inline(never)]
+    fn compute_quadratic_f64(
+        &self,
+        image_width: usize,
+        image_height: usize,
+        results: &mut [(u32, Complex64)],
+    ) {
+        // Mariani–Silver subdivision over the stream kernel: interior
+        // pixels at these depths never rebase, so periodicity can't
+        // retire them and only the ring-fill saves their full budget.
+        // Multibrot tiles stay on the plain stream call: the one real
+        // multibrot pf64 view has scattered interior that never fills,
+        // so it pays only the wave overhead.
+        results.fill((crate::UNCOMPUTED, Complex64::new(0.0, 0.0)));
+        let jumps = self.shared_jumps(image_width, image_height);
+        crate::subdivide_tile_streamed(
+            image_width,
+            image_height,
+            self.max_iterations,
+            results,
+            |pixels, wave_results| {
+                let dc_of = |position: usize| {
+                    let pixel = pixels[position];
+                    self.pixel_dc_f64(pixel % image_width, pixel / image_width)
+                };
+                stream_perturbed_escape_f64::<PERTURB_STREAM_CHAINS, false>(
+                    &self.orbit.values,
+                    &self.orbit.coeff_table,
+                    dc_of,
+                    |position, dc| {
+                        jumps.as_ref().map(|jumps| {
+                            jumps.pixel_start(&self.orbit.values, pixels[position], dc)
+                        })
+                    },
+                    pixels.len(),
+                    self.kernel_budget(),
+                    self.exponent,
+                    self.escape_radius_squared,
+                    wave_results,
+                );
+                // Report budget-clamped survivors as interior before
+                // the wave driver's ring-fill decisions read them.
+                for result in wave_results.iter_mut() {
+                    *result = self.report(*result);
+                }
+            },
+        );
     }
 
     /// Escape iterations and final value for the pixel at (column, row).
