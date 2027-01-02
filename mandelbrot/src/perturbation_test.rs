@@ -1861,57 +1861,124 @@ fn perturbed_distance_estimate_float_exp_matches_f64_deltas() {
 /// next pixel.
 #[test]
 fn shared_jumps_match_pixels_iterated_alone() {
-    const SIZE: usize = 64;
-    for view in PROBE_VIEWS.iter().filter(|view| view.exponent == 2) {
-        let frame = probe_frame(view);
+    // (re, im, zoom, iterations, width, height)
+    let views = [
+        (
+            "-1.7723767931915395",
+            "0.00439357468238466",
+            47,
+            50000,
+            200,
+            200,
+        ),
+        (
+            "0.2500612710671293",
+            "-7.752127428872768e-7",
+            48,
+            48000,
+            200,
+            200,
+        ),
+        (
+            "-1.1883354848761543",
+            "0.30460678136290387",
+            48,
+            50000,
+            130,
+            90,
+        ),
+        (
+            "-1.3778495543648615",
+            "0.014769422435958912",
+            48,
+            16000,
+            400,
+            400,
+        ),
+        // The nucleus of the period-3 minibrot, at the center of a block.
+        (
+            "-1.7548776662466927600495088963585286918946066177727931439892839706460",
+            "0",
+            60,
+            3000,
+            128,
+            128,
+        ),
+        ("0", "1", 100, 1500, 200, 200),
+        ("-2", "0", 200, 1500, 200, 200),
+        ("0", "1", 248, 1500, 64, 200),
+    ];
+    for (re, im, zoom, iterations, width, height) in views {
+        let corner = (0.64 * 4096.0_f64).floor();
+        let frame = PerturbedFrame::new(
+            re,
+            im,
+            corner,
+            corner + 1.0,
+            corner,
+            corner + 1.0,
+            12,
+            zoom - 12,
+            width,
+            height,
+            iterations,
+            2,
+            3.0,
+        )
+        .unwrap();
         let orbit = &frame.orbit.values;
-        let starts = frame.pixel_starts(SIZE, SIZE).unwrap();
-        assert!(
-            starts.iter().any(|start| start.iterations > 1000),
-            "{}: nothing was shared",
-            view.id
-        );
-        for pixel in (0..SIZE * SIZE).step_by(97) {
-            let start = starts[pixel];
-            if start.iterations == 0 {
-                continue;
-            }
-            let (column, row) = (pixel % SIZE, pixel / SIZE);
-            let alone = |column: usize| {
-                perturbed_escape_iterations_f64(
-                    orbit,
-                    frame.pixel_dc_f64(column, row),
-                    None,
-                    start.iterations,
-                    2,
-                    frame.escape_radius_squared,
-                )
+        let jumps = frame.shared_jumps(width, height).unwrap();
+
+        // Plain steps with no periodicity check, which would stop early.
+        let alone = |column: usize, row: usize, steps: u32| {
+            let dc = frame.pixel_dc_f64(column, row);
+            let (mut dz, mut index) = (dc, 1);
+            let value = |dz: Complex64, index: usize| {
+                Complex64::new(orbit[index].0 + dz.re, orbit[index].1 + dz.im)
             };
-            let (iterations, exact) = alone(column);
-            assert_eq!(iterations, start.iterations, "{}: escaped early", view.id);
-            let (_, neighbor) = alone(column + 1);
+            for step in 0..=steps {
+                let z = value(dz, index);
+                if index == orbit.len() - 1 || z.norm_sqr() < dz.norm_sqr() {
+                    (dz, index) = (z, 0);
+                }
+                if step == steps {
+                    break;
+                }
+                assert!(z.norm_sqr() < 9.0, "z{zoom} {column},{row} escaped early");
+                let (re, im) = orbit[index];
+                dz = delta_step_f64(Complex64::new(re, im), dz, 2) + dc;
+                index += 1;
+            }
+            value(dz, index)
+        };
+
+        let mut shared_iterations = 0;
+        for pixel in (0..width * height).step_by(1009) {
+            let (column, row) = (pixel % width, pixel / width);
+            let start = jumps.pixel_start(orbit, pixel, frame.pixel_dc_f64(column, row));
+            shared_iterations = shared_iterations.max(start.iterations);
+            let exact = alone(column, row, start.iterations);
+            let apart = |other: Complex64| (other - exact).norm();
+            let neighbor = if column > 0 { column - 1 } else { 1 };
+            let spacing = apart(alone(neighbor, row, start.iterations));
             let (re, im) = orbit[start.index];
-            let shared = Complex64::new(re + start.dz.re, im + start.dz.im);
-            let error = (shared - exact).norm();
-            // Rounding of z itself, which the exact loop has too.
-            let rounding = 1e-9;
+            let error = apart(Complex64::new(re + start.dz.re, im + start.dz.im));
+            // The plain loop rounds too, by about this much by the time the
+            // orbit has gone around a few thousand times.
             assert!(
-                error < 0.01 * (neighbor - exact).norm() + rounding,
-                "{}: pixel {column},{row} off by {error:e} of {:e} at {}",
-                view.id,
-                (neighbor - exact).norm(),
+                error < 1e-3 * spacing + 1e-11,
+                "z{zoom} {column},{row} at {}: off by {error:e}, pixels {spacing:e} apart",
                 start.iterations
             );
         }
+        assert!(shared_iterations > 10, "z{zoom}: nothing was shared");
     }
 }
 
-/// A frame whose pixels are not square, or that is a single pixel wide, has no
-/// blocks to share.
+/// An image a single pixel wide has no blocks to share.
 #[test]
-fn odd_frames_share_no_jumps() {
-    let view = &PROBE_VIEWS[0];
-    let frame = probe_frame(view);
-    assert!(frame.pixel_starts(1, 64).is_none());
-    assert!(frame.pixel_starts(64, 1).is_none());
+fn thin_images_share_no_jumps() {
+    let frame = probe_frame(&PROBE_VIEWS[0]);
+    assert!(frame.shared_jumps(1, 64).is_none());
+    assert!(frame.shared_jumps(64, 1).is_none());
 }

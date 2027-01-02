@@ -22,7 +22,7 @@ use dashu::float::{DBig, FBig};
 use num::complex::Complex64;
 
 use crate::float_exp::{exp_value_less_than, ldexp, ComplexExp};
-use crate::shared_jump::{pixel_starts, PixelStart};
+use crate::shared_jump::{PixelStart, SharedJumps};
 #[cfg(target_arch = "wasm32")]
 use crate::{f64x2_lane, f64x2_with_lane, i64x2_lane, i64x2_with_lane, IDLE_SLOT};
 use crate::{PERIODICITY_CHECK_STRIDE, PERIODICITY_FIRST_SAVE};
@@ -863,8 +863,8 @@ const PERTURB_STREAM_CHAINS: usize = 4;
 
 // Iterations between bookkeeping passes (retire/refill, budget, periodicity)
 // in the streaming perturbation kernel. Lanes are only loaded at bookkeeping
-// boundaries, so per-lane iteration counts at a pass are multiples of the
-// stride and the Brent save/check schedule stays guaranteed.
+// boundaries, so between passes a lane gains exactly one stride (from wherever
+// its pixel started) and the Brent save/check schedule stays guaranteed.
 #[cfg(target_arch = "wasm32")]
 const PERTURB_STREAM_STRIDE: u32 = 16;
 
@@ -881,7 +881,7 @@ fn stream_perturbed_escape_f64<const CHAINS: usize, const GENERAL: bool>(
     orbit: &[(f64, f64)],
     coeff_table: &[[f64; 2]],
     dc_of: impl Fn(usize) -> Complex64,
-    start_of: impl Fn(usize) -> Option<PixelStart>,
+    start_of: impl Fn(usize, Complex64) -> Option<PixelStart>,
     pixel_count: usize,
     max_iterations: u32,
     exponent: u32,
@@ -942,7 +942,7 @@ fn stream_perturbed_escape_f64<const CHAINS: usize, const GENERAL: bool>(
             }
             let mut z = z;
             let mut iterations = 0;
-            if let Some(start) = start_of(pixel) {
+            if let Some(start) = start_of(pixel, dc) {
                 dz = start.dz;
                 index = start.index;
                 z = Complex64::new(orbit[index].0 + dz.re, orbit[index].1 + dz.im);
@@ -1103,8 +1103,8 @@ fn stream_perturbed_escape_f64<const CHAINS: usize, const GENERAL: bool>(
                 }
             }
 
-            // Periodicity saves land at per-lane iteration counts that are
-            // multiples of the stride, keeping detection guaranteed as in
+            // Periodicity saves land a whole number of strides before every
+            // later check, keeping detection guaranteed as in
             // the scalar loop.
             let save_due = v128_andnot(alive[chain], i64x2_gt(next_save[chain], iters[chain]));
             if v128_any_true(save_due) {
@@ -2043,8 +2043,13 @@ impl PerturbedFrame {
     /// The pixel's perturbation delta from the reference point as a plain
     /// f64 (only meaningful on the f64-delta path).
     fn pixel_dc_f64(&self, column: usize, row: usize) -> Complex64 {
-        let re_offset = self.first_column_offset + self.column_step * column as f64;
-        let im_offset = self.first_row_offset + self.row_step * row as f64;
+        self.dc_f64_at(column as f64, row as f64)
+    }
+
+    /// The same at a position that may lie between pixels.
+    fn dc_f64_at(&self, column: f64, row: f64) -> Complex64 {
+        let re_offset = self.first_column_offset + self.column_step * column;
+        let im_offset = self.first_row_offset + self.row_step * row;
         Complex64::new(
             ldexp(re_offset, -self.zoom_offset),
             ldexp(im_offset, -self.zoom_offset),
@@ -2052,38 +2057,23 @@ impl PerturbedFrame {
     }
 
     /// Whether `compute_all` iterates whole blocks of pixels together first.
-    /// Such a frame needs no `border_in_set`: blocks inside the set finish at
-    /// once, and the wave driver fills the tile from its border ring.
+    /// Such a frame needs no `border_in_set`: the wave driver computes the
+    /// border ring first anyway, and fills the tile if it is all inside.
     pub fn shares_jumps(&self) -> bool {
         self.exponent == 2 && !self.use_float_exp
     }
 
-    /// Where each pixel's own iteration starts, after the iterations that
-    /// whole blocks of pixels share (exponent 2 on the f64-delta path).
-    fn pixel_starts(&self, image_width: usize, image_height: usize) -> Option<Vec<PixelStart>> {
-        let square = (self.column_step + self.row_step).abs() <= 1e-9 * self.column_step.abs();
-        if image_width.min(image_height) < 2 || !square {
-            return None;
-        }
-        Some(pixel_starts(
+    /// The iterations that whole blocks of pixels share (exponent 2 on the
+    /// f64-delta path).
+    fn shared_jumps(&self, image_width: usize, image_height: usize) -> Option<SharedJumps> {
+        SharedJumps::new(
             &self.orbit.values,
-            |column, row| {
-                Complex64::new(
-                    ldexp(
-                        self.first_column_offset + self.column_step * column,
-                        -self.zoom_offset,
-                    ),
-                    ldexp(
-                        self.first_row_offset + self.row_step * row,
-                        -self.zoom_offset,
-                    ),
-                )
-            },
+            |column, row| self.dc_f64_at(column, row),
             image_width,
             image_height,
             self.kernel_budget(),
             self.escape_radius_squared.sqrt(),
-        ))
+        )
     }
 
     /// Escape results for every pixel in row-major order. The f64-delta path
@@ -2126,7 +2116,7 @@ impl PerturbedFrame {
                 // multibrot pf64 view has scattered interior that never fills,
                 // so it pays only the wave overhead.
                 results.fill((crate::UNCOMPUTED, Complex64::new(0.0, 0.0)));
-                let starts = self.pixel_starts(image_width, image_height);
+                let jumps = self.shared_jumps(image_width, image_height);
                 crate::subdivide_tile_streamed(
                     image_width,
                     image_height,
@@ -2141,8 +2131,10 @@ impl PerturbedFrame {
                             &self.orbit.values,
                             &self.orbit.coeff_table,
                             dc_of,
-                            |position: usize| {
-                                starts.as_ref().map(|starts| starts[pixels[position]])
+                            |position, dc| {
+                                jumps.as_ref().map(|jumps| {
+                                    jumps.pixel_start(&self.orbit.values, pixels[position], dc)
+                                })
                             },
                             pixels.len(),
                             self.kernel_budget(),
@@ -2164,7 +2156,7 @@ impl PerturbedFrame {
                     &self.orbit.values,
                     &self.orbit.coeff_table,
                     dc_of,
-                    |_| None,
+                    |_, _| None,
                     pixel_count,
                     self.kernel_budget(),
                     self.exponent,
@@ -2181,9 +2173,12 @@ impl PerturbedFrame {
         // Only tests get here at these depths; they share the block jumps with
         // the wasm kernel.
         if self.shares_jumps() {
-            let starts = self.pixel_starts(image_width, image_height);
+            let jumps = self.shared_jumps(image_width, image_height);
             for (pixel, result) in results.iter_mut().enumerate() {
-                let start = starts.as_ref().map(|starts| starts[pixel]);
+                let dc = self.pixel_dc_f64(pixel % image_width, pixel / image_width);
+                let start = jumps
+                    .as_ref()
+                    .map(|jumps| jumps.pixel_start(&self.orbit.values, pixel, dc));
                 *result =
                     self.escape_iterations_from(pixel % image_width, pixel / image_width, start);
             }
