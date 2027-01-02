@@ -1,6 +1,8 @@
 ---
 title: How Mandelbrot.site Was Built
 excerpt: Learn how Mandelbrot.site uses browser-based rendering, map-style navigation, and deep-zoom mathematics to make fractal exploration fast.
+order: 5
+color: "#00474c"
 ---
 
 Mandelbrot.site is a web-based viewer for exploring the Mandelbrot set by panning, zooming, changing colors, and saving interesting views. The goal is to make a mathematically rich object feel as immediate as using an online map.

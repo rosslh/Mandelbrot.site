@@ -55,7 +55,7 @@
     <meta name="apple-mobile-web-app-title" content="Mandelbrot" />
     <link rel="manifest" href="site.webmanifest" />
 
-    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="theme-color" content="<%= color %>" />
     <meta name="author" content="Ross Hill" />
     <% if (noindex) { %>
     <meta name="robots" content="noindex, nofollow" />
@@ -68,49 +68,53 @@
     <link rel="stylesheet" href="/main.css" />
   </head>
 
-  <body class="blog-post">
-    <nav>
-      <h2 class="site-name">Mandelbrot.site</h2>
-      <a class="nav-item" href="/">← Back to Fractal Viewer</a>
-      <h3 class="nav-section">Topics</h3>
-      <ul>
-        <li>
-          <a
-            class="nav-item <%= howMandelbrotSiteWasBuiltClass %>"
-            href="/how-mandelbrot-site-was-built"
-            >How Mandelbrot.site Was Built</a
-          >
-        </li>
-        <li>
-          <a
-            class="nav-item <%= whatIsMandelbrotSetClass %>"
-            href="/what-is-mandelbrot-set"
-            >What Is the Mandelbrot Set?</a
-          >
-        </li>
-        <li>
-          <a
-            class="nav-item <%= historyOfMandelbrotSetClass %>"
-            href="/history-of-mandelbrot-set"
-            >History of the Mandelbrot Set</a
-          >
-        </li>
-        <li>
-          <a
-            class="nav-item <%= whoWasBenoitMandelbrotClass %>"
-            href="/who-was-benoit-mandelbrot"
-            >Who Was Benoit Mandelbrot?</a
-          >
-        </li>
-        <li>
-          <a
-            class="nav-item <%= whyMandelbrotSetImportantClass %>"
-            href="/why-mandelbrot-set-important"
-            >Why the Mandelbrot Set Is Important</a
-          >
-        </li>
-      </ul>
-      <div class="nav-badges">
+  <body class="blog-post" style="--page-color: <%= color %>">
+    <header class="site-header">
+      <a class="site-name" href="/">Mandelbrot.site</a>
+      <a class="viewer-link" href="/">Open viewer</a>
+    </header>
+    <main>
+      <article>
+        <div class="article-header">
+          <h1><%= title %></h1>
+          <% if (hasImage) { %>
+          <img
+            src="/static/<%= slug %>-1600.jpg"
+            srcset="
+              /static/<%= slug %>-640.jpg   640w,
+              /static/<%= slug %>-1600.jpg 1600w
+            "
+            sizes="(max-width: 800px) 100vw, 60vw"
+            width="1600"
+            height="900"
+            alt=""
+          />
+          <% } %>
+        </div>
+        <div class="article-content"><%= content %></div>
+      </article>
+    </main>
+    <footer class="site-footer">
+      <nav aria-labelledby="more-articles">
+        <h2 id="more-articles">More about the Mandelbrot set</h2>
+        <ul>
+          <% for (const article of otherArticles) { %>
+          <li>
+            <a href="/<%= article.slug %>">
+              <img
+                src="/static/<%= article.slug %>-640.jpg"
+                width="640"
+                height="360"
+                loading="lazy"
+                alt=""
+              />
+              <%= article.title %>
+            </a>
+          </li>
+          <% } %>
+        </ul>
+      </nav>
+      <div class="badges">
         <a
           class="github-button geo-github-button"
           href="https://github.com/rosslh/mandelbrot.site"
@@ -137,13 +141,6 @@
           />
         </a>
       </div>
-    </nav>
-    <main>
-      <div class="blog-content">
-        <h1><%= title %></h1>
-        <%= content %>
-        <div class="bottom-spacer"></div>
-      </div>
-    </main>
+    </footer>
   </body>
 </html>

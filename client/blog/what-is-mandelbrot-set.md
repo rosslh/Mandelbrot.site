@@ -1,6 +1,8 @@
 ---
 title: What Is the Mandelbrot Set?
 excerpt: Learn what the Mandelbrot Set is, how a simple repeated formula creates it, and why it remains such a memorable fractal.
+order: 1
+color: "#22195c"
 ---
 
 The Mandelbrot Set is one of the most recognizable images in mathematics. Named after Benoit Mandelbrot, it turns a short formula into an endlessly detailed shape that has inspired mathematicians, artists, programmers, and curious explorers.

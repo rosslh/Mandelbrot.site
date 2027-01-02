@@ -1,6 +1,7 @@
 @use "media";
 @use "tokens";
 @use "controls";
+@use "blog";
 
 #leaflet {
   position: absolute;
@@ -155,8 +156,7 @@ html.fractal-root {
   border: 1px solid var(--border-surface);
 }
 
-.overlay,
-.blog-post {
+.overlay {
   a {
     color: var(--color-text);
     text-decoration-color: var(--gray-500);
@@ -1199,194 +1199,5 @@ body.hide-overlays {
 
   .tile-loading-spinner {
     display: none !important;
-  }
-}
-
-// Articles and the privacy policy
-
-.blog-post-root {
-  background: #1e0a30;
-
-  // A fixed layer rather than a fixed background, which iOS stretches over the
-  // whole length of the article.
-  &::before {
-    content: "";
-    position: fixed;
-    inset: 0;
-    z-index: -1;
-    background: url("https://mandelbrot.site/static/blog-background.png") center /
-      cover;
-  }
-
-  .blog-post {
-    display: flex;
-    gap: var(--space-12);
-    color: var(--color-text);
-    font-size: var(--font-size-md);
-
-    nav {
-      box-sizing: border-box;
-      flex: 0 0 324px;
-      border-right: 1px solid var(--border-surface);
-      background: var(--surface-panel);
-      padding-top: calc(env(safe-area-inset-top) + var(--space-24));
-      padding-right: var(--space-16);
-      padding-bottom: var(--space-24);
-      padding-left: calc(env(safe-area-inset-left) + var(--space-16));
-
-      ul {
-        list-style: none;
-        padding: 0;
-        margin: 0;
-      }
-
-      .site-name,
-      .nav-section {
-        margin: 0;
-        padding: 0 var(--space-8);
-      }
-
-      .site-name {
-        margin-bottom: var(--space-12);
-        font-size: var(--font-size-lg);
-        font-weight: 600;
-      }
-
-      .nav-section {
-        margin-top: var(--space-24);
-        margin-bottom: var(--space-4);
-        color: var(--color-text-subtle);
-        font-size: var(--font-size-sm);
-        font-weight: 600;
-      }
-
-      .nav-item {
-        display: block;
-        padding: var(--space-8);
-        color: var(--color-text-muted);
-        border-radius: var(--border-radius);
-        line-height: 1.4;
-        text-decoration: none;
-
-        &:hover {
-          color: var(--color-text);
-          background-color: var(--surface-hover);
-        }
-
-        &.active {
-          color: var(--color-on-accent);
-          background-color: var(--color-accent);
-        }
-      }
-
-      .nav-badges {
-        display: flex;
-        padding: var(--space-24) var(--space-8) 0;
-      }
-    }
-
-    main {
-      padding: var(--space-36) var(--space-16) 0;
-      flex-grow: 1;
-      max-height: 100vh;
-      overflow-y: auto;
-
-      .blog-content {
-        max-width: 800px;
-        margin: 0 auto;
-
-        h1 {
-          margin: var(--space-12) 0 var(--space-32);
-          line-height: 1.25;
-        }
-
-        p,
-        li {
-          line-height: 1.6;
-        }
-
-        li:not(:last-child) {
-          margin-bottom: var(--space-8);
-        }
-
-        .bottom-spacer {
-          height: var(--space-36);
-        }
-      }
-    }
-  }
-}
-
-@media #{media.$full} {
-  .blog-post-root .blog-post nav {
-    height: 100vh;
-  }
-}
-
-// One column: the way back to the fractal, the article, then the other topics.
-@media #{media.$compact} {
-  .blog-post-root .blog-post {
-    flex-direction: column;
-    gap: 0;
-
-    nav {
-      display: contents;
-
-      > * {
-        order: 1;
-      }
-
-      .site-name {
-        display: none;
-      }
-
-      > .nav-item {
-        position: sticky;
-        top: 0;
-        z-index: 1;
-        order: 0;
-        padding: calc(env(safe-area-inset-top) + var(--space-12))
-          calc(env(safe-area-inset-right) + var(--space-16)) var(--space-12)
-          calc(env(safe-area-inset-left) + var(--space-16));
-        background: var(--surface-dialog);
-        border-bottom: 1px solid var(--border-surface);
-        border-radius: 0;
-      }
-
-      .nav-section {
-        margin: 0;
-        padding: var(--space-24)
-          calc(env(safe-area-inset-right) + var(--space-16)) var(--space-8)
-          calc(env(safe-area-inset-left) + var(--space-16));
-        background: var(--surface-panel);
-        border-top: 1px solid var(--border-surface);
-      }
-
-      ul {
-        padding: 0 calc(env(safe-area-inset-right) + var(--space-8))
-          var(--space-16) calc(env(safe-area-inset-left) + var(--space-8));
-        background: var(--surface-panel);
-      }
-
-      ul .nav-item {
-        padding: var(--space-12) var(--space-8);
-      }
-
-      .nav-badges {
-        padding: 0 calc(env(safe-area-inset-right) + var(--space-16))
-          calc(env(safe-area-inset-bottom) + var(--space-24))
-          calc(env(safe-area-inset-left) + var(--space-16));
-        background: var(--surface-panel);
-      }
-    }
-
-    main {
-      max-height: none;
-      padding: var(--space-16)
-        calc(env(safe-area-inset-right) + var(--space-16)) 0
-        calc(env(safe-area-inset-left) + var(--space-16));
-      overflow-y: visible;
-      overflow-wrap: break-word;
-    }
   }
 }

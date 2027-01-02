@@ -6,6 +6,7 @@ The interface sits on top of the fractal, so it stays out of the way: dark, neut
 - [`_media.scss`](_media.scss): the media queries for screen size and touch.
 - [`_controls.scss`](_controls.scss): buttons, fields and other shared controls.
 - [`styles.scss`](styles.scss): the surfaces and the layout of each part of the site.
+- [`_blog.scss`](_blog.scss): the articles and the privacy policy, which have their own look.
 - [`js/ui/controls.tsx`](../js/ui/controls.tsx): the controls that need more than one element.
 
 ## Tokens
@@ -41,7 +42,10 @@ Use the role tokens (`--color-*`, `--surface-*`, `--border-*`) rather than the g
 
 - `.overlay`: a panel over the fractal. Docked panels draw only the edges that face the fractal and round only their free corner.
 - `.overlay.form-modal`: a dialog. Title, form rows, then `.submit-or-cancel` with the primary action on the right.
-- `.blog-post`: articles and the privacy policy, both from `html/blog-template.html`.
+
+## Articles
+
+`.blog-post` pages (articles and the privacy policy, both from `html/blog-template.html`) are for reading, so they leave the dark interface behind: black on white, or the reverse when the system is dark, in a serif face. Color comes from the article's fractal. To add an article, set `order` and `color` in its front matter, where `color` is a deep shade from its image that white text reads on, and add the image to `static` as `<slug>-640.jpg` and `<slug>-1600.jpg`, imported in [`js/static.ts`](../js/static.ts).
 
 ## Small screens and touch
 

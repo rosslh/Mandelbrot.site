@@ -5,74 +5,54 @@ const WasmPackPlugin = require("@wasm-tool/wasm-pack-plugin");
 const { marked } = require("marked");
 const frontMatter = require("front-matter");
 const fs = require("fs");
-const camelCase = require("lodash/camelCase");
-const fromPairs = require("lodash/fromPairs");
 const Dotenv = require("dotenv-webpack");
 
 const dist = path.resolve(__dirname, "dist");
 
-// The article template's nav links: a class for each topic, set on the current
-// one.
-function navLinkClasses(slug) {
-  return fromPairs(
-    [
-      "howMandelbrotSiteWasBuilt",
-      "whatIsMandelbrotSet",
-      "historyOfMandelbrotSet",
-      "whoWasBenoitMandelbrot",
-      "whyMandelbrotSetImportant",
-    ].map((topic) => [
-      `${topic}Class`,
-      camelCase(slug) === topic ? "active" : "",
-    ]),
-  );
-}
-
-function getBlogPostPlugins() {
-  const blogDir = "./blog";
-  const blogPostPlugins = [];
-
-  for (const file of fs.readdirSync(blogDir)) {
-    if (!file.endsWith(".md")) continue;
-
+// The articles, in reading order. Each one's header image is
+// `static/<slug>-<width>.jpg`, and `color` is the page color that goes with it.
+const blogDir = "./blog";
+const articles = fs
+  .readdirSync(blogDir)
+  .filter((file) => file.endsWith(".md"))
+  .map((file) => {
     const md = fs.readFileSync(path.join(blogDir, file), "utf8");
     const { attributes, body } = frontMatter(md);
-    const html = marked(body);
-    const htmlFile = file.replace(".md", ".html");
-    const slug = htmlFile.replace(/\.html$/, "");
-    blogPostPlugins.push(
-      new HtmlWebpackPlugin({
-        filename: htmlFile,
-        template: "./html/blog-template.html",
-        templateParameters: {
-          title: attributes.title,
-          description: attributes.excerpt,
-          content: html,
-          slug,
-          noindex: false,
-          ...navLinkClasses(slug),
-        },
-      }),
-    );
-  }
+    return {
+      slug: file.replace(/\.md$/, ""),
+      title: attributes.title,
+      description: attributes.excerpt,
+      order: attributes.order,
+      color: attributes.color,
+      content: marked(body),
+    };
+  })
+  .sort((a, b) => a.order - b.order);
 
-  return blogPostPlugins;
+function articlePagePlugin(page) {
+  return new HtmlWebpackPlugin({
+    filename: `${page.slug}.html`,
+    template: "./html/blog-template.html",
+    templateParameters: {
+      hasImage: true,
+      noindex: false,
+      ...page,
+      otherArticles: articles.filter(({ slug }) => slug !== page.slug),
+    },
+  });
 }
 
-const privacyPolicyPlugin = new HtmlWebpackPlugin({
-  filename: "privacy-policy.html",
-  template: "./html/blog-template.html",
-  templateParameters: {
-    title: "Privacy Policy",
-    description: "How Mandelbrot.site collects, uses and shares information.",
-    content: fs.readFileSync("./html/privacy-policy.html", "utf8"),
-    slug: "privacy-policy",
-    noindex: true,
-    ...navLinkClasses("privacy-policy"),
-  },
-});
+const blogPostPlugins = articles.map(articlePagePlugin);
 
-const blogPostPlugins = getBlogPostPlugins();
+const privacyPolicyPlugin = articlePagePlugin({
+  slug: "privacy-policy",
+  title: "Privacy Policy",
+  description: "How Mandelbrot.site collects, uses and shares information.",
+  color: "#1c1c1f",
+  content: fs.readFileSync("./html/privacy-policy.html", "utf8"),
+  hasImage: false,
+  noindex: true,
+});
 
 // Module ids are part of the wasm's file name. Ids taken from module paths are
 // the same in both bundles, so the page and the workers download one file.

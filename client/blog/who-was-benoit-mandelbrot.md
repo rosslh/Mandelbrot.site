@@ -1,6 +1,8 @@
 ---
 title: Who Was Benoit Mandelbrot?
 excerpt: Learn about Benoit Mandelbrot, the mathematician whose work on fractals changed how people understand rough and complex shapes.
+order: 3
+color: "#4a0524"
 ---
 
 Benoit Mandelbrot was a Polish-born French-American mathematician best known for developing fractal geometry. His work changed how people think about rough, irregular, and complex shapes in nature, science, art, and finance.

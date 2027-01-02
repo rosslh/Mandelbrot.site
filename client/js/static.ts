@@ -13,4 +13,15 @@ import "../static/icon192_maskable.png";
 import "../static/site.webmanifest";
 import "../static/sitemap.xml";
 import "../static/favicon.ico";
-import "../static/blog-background.png";
+
+// Article headers and thumbnails, named after the article
+import "../static/what-is-mandelbrot-set-640.jpg";
+import "../static/what-is-mandelbrot-set-1600.jpg";
+import "../static/history-of-mandelbrot-set-640.jpg";
+import "../static/history-of-mandelbrot-set-1600.jpg";
+import "../static/who-was-benoit-mandelbrot-640.jpg";
+import "../static/who-was-benoit-mandelbrot-1600.jpg";
+import "../static/why-mandelbrot-set-important-640.jpg";
+import "../static/why-mandelbrot-set-important-1600.jpg";
+import "../static/how-mandelbrot-site-was-built-640.jpg";
+import "../static/how-mandelbrot-site-was-built-1600.jpg";

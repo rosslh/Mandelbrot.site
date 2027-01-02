@@ -1,6 +1,8 @@
 ---
 title: Why the Mandelbrot Set Is Important
 excerpt: See why the Mandelbrot set matters as mathematics, visual art, and a clear example of complexity from simple rules.
+order: 4
+color: "#003f63"
 ---
 
 The Mandelbrot set matters because it made deep mathematical ideas visible. Named after mathematician Benoit Mandelbrot, it showed a wide audience how a simple rule can create patterns of enormous richness.

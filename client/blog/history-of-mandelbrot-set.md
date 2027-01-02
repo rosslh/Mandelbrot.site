@@ -1,6 +1,8 @@
 ---
 title: History of the Mandelbrot Set
 excerpt: See how early complex-number research, computer graphics, and Benoit Mandelbrot's work brought the Mandelbrot set into view.
+order: 2
+color: "#1c1c1f"
 ---
 
 The Mandelbrot set is one of the best-known images in mathematics, but it did not appear all at once. Its history combines early work in complex numbers, the rise of computer graphics, and Benoit Mandelbrot's ability to see a larger story in a strange-looking picture.
